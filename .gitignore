@@ -1,0 +1,8 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.build/
+Config/Local.xcconfig
+autopark-*.json
+avtopark-source-and-data-*.zip
