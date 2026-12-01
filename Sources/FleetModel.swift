@@ -1,0 +1,198 @@
+import Foundation
+
+// The web app stores every monetary amount in hundredths of the selected currency.
+struct Car: Codable, Identifiable {
+    let id, name, plate: String
+    let odometer: Int
+    let unavailable: Bool
+    var nextServiceDate: String?
+    var nextServiceKm: Int?
+}
+
+struct Rental: Codable, Identifiable {
+    let id, carId, start, end: String
+    let rate: Int
+    var openingDebt: Int?
+    var plannedEnd: String?
+}
+
+struct Transaction: Codable, Identifiable {
+    let id, type, date, category: String
+    let amount: Int
+    var carId: String?
+    var rentalId: String?
+    var method: String?
+}
+
+struct Service: Codable, Identifiable {
+    let id, carId, date, type: String
+    let cost: Int
+    var odometer: Int?
+}
+
+struct DayRule: Codable {
+    let rentalId, date: String
+    let amount: Int
+}
+
+struct Settings: Codable {
+    let currency: String
+    var timezone: String?
+}
+
+struct FleetState: Codable {
+    let settings: Settings
+    let cars: [Car]
+    let rentals: [Rental]
+    let transactions: [Transaction]
+    let services: [Service]
+    var dayRules: [DayRule]?
+}
+
+struct Envelope: Codable {
+    var version: Int?
+    let state: FleetState
+    var exportedAt: String?
+
+    static func read(_ bytes: Data) throws -> Self {
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let json = bytes.starts(with: bom) ? Data(bytes.dropFirst(3)) : bytes
+        let snapshot = try JSONDecoder().decode(Self.self, from: json)
+        let state = snapshot.state
+        func unique<T: Identifiable>(_ items: [T]) -> Bool {
+            Set(items.map(\.id)).count == items.count
+        }
+        guard unique(state.cars), unique(state.rentals), unique(state.transactions),
+              unique(state.services) else { throw FleetError.duplicateIDs }
+        return snapshot
+    }
+}
+
+enum FleetError: LocalizedError {
+    case duplicateIDs, invalidAddress, accessDenied, wrongFormat, http(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .duplicateIDs: return "В данных есть записи с одинаковым идентификатором."
+        case .invalidAddress: return "Введите HTTPS-адрес сайта без логина, пароля и параметров."
+        case .accessDenied: return "Сервер требует вход. Можно открыть JSON-экспорт из веб-версии."
+        case .wrongFormat: return "Не удалось прочитать данные. Выберите JSON-экспорт автопарка."
+        case .http(let code): return "Сервер вернул ошибку HTTP \(code)."
+        }
+    }
+}
+
+enum FleetDay {
+    static func calendar(in zone: String? = "UTC") -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? TimeZone(identifier: "Asia/Almaty")!
+        return calendar
+    }
+
+    static func key(_ date: Date, zone: String?) -> String {
+        let parts = calendar(in: zone).dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+    }
+
+    static func date(_ key: String) -> Date? {
+        let parts = key.split(separator: "-")
+        guard key.count == 10, parts.count == 3,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              let value = calendar().date(from: DateComponents(year: year, month: month, day: day)),
+              self.key(value, zone: "UTC") == key else { return nil }
+        return value
+    }
+
+    static func display(_ key: String) -> String {
+        guard let value = date(key) else { return key }
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "ru_RU"))
+        style.timeZone = calendar().timeZone
+        return value.formatted(style)
+    }
+}
+
+enum CarStatus: String, CaseIterable, Identifiable {
+    case rented = "В аренде"
+    case available = "Свободна"
+    case unavailable = "Недоступна"
+    var id: Self { self }
+}
+
+struct FleetReport {
+    let state: FleetState
+    let today: String
+    let carsByID: [String: Car]
+    let activeByCar: [String: Rental]
+    let payments: [Transaction]
+    let services: [Service]
+    let debtByRental: [String: Decimal]
+    let totalDebt: Decimal
+    let receipts: Decimal
+    let monthReceipts: Decimal
+    let serviceDue: [Car]
+
+    init(_ state: FleetState, now: Date = .now) {
+        self.state = state
+        let today = FleetDay.key(now, zone: state.settings.timezone)
+        self.today = today
+        let cars = Dictionary(state.cars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        carsByID = cars
+        let active = state.rentals.filter { cars[$0.carId] != nil && $0.start <= today && ($0.end.isEmpty || $0.end > today) }
+        activeByCar = Dictionary(active.map { ($0.carId, $0) }, uniquingKeysWith: { first, _ in first })
+        let booked = state.transactions.filter { $0.date <= today }
+        payments = booked.filter { $0.type == "payment" }.sorted {
+            $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
+        }
+        receipts = payments.reduce(Decimal.zero) { $0 + Decimal($1.amount) }
+        monthReceipts = payments.filter { $0.date.prefix(7) == today.prefix(7) }
+            .reduce(Decimal.zero) { $0 + Decimal($1.amount) }
+        services = state.services.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+
+        let rules = Dictionary(grouping: state.dayRules ?? [], by: \.rentalId)
+        var balances = [String: Decimal]()
+        for rental in state.rentals where rental.start <= today {
+            let last = rental.end.isEmpty ? today : min(rental.end, today)
+            guard let startDate = FleetDay.date(rental.start), let endDate = FleetDay.date(last),
+                  startDate <= endDate else { continue }
+            let days = (FleetDay.calendar().dateComponents([.day], from: startDate, to: endDate).day ?? 0) + 1
+            var balance = Decimal(days) * Decimal(rental.rate) + Decimal(rental.openingDebt ?? 0)
+            for rule in rules[rental.id, default: []] where rule.date >= rental.start && rule.date <= last {
+                balance += Decimal(rule.amount) - Decimal(rental.rate)
+            }
+            balances[rental.id] = balance
+        }
+        for entry in booked {
+            guard let id = entry.rentalId, var balance = balances[id] else { continue }
+            switch entry.type {
+            case "payment", "credit": balance -= Decimal(entry.amount)
+            case "charge": balance += Decimal(entry.amount)
+            default: continue
+            }
+            balances[id] = balance
+        }
+        debtByRental = balances.mapValues { max(0, $0) }
+        totalDebt = debtByRental.values.reduce(Decimal.zero, +)
+
+        let week = FleetDay.calendar(in: state.settings.timezone).date(byAdding: .day, value: 7, to: now) ?? now
+        let cutoff = FleetDay.key(week, zone: state.settings.timezone)
+        serviceDue = state.cars.filter { car in
+            let byDate = car.nextServiceDate.map { !$0.isEmpty && $0 <= cutoff } ?? false
+            let byKm = car.nextServiceKm.map { $0 > 0 && Decimal($0) - Decimal(car.odometer) <= 500 } ?? false
+            return byDate || byKm
+        }
+    }
+
+    func status(of car: Car) -> CarStatus {
+        if activeByCar[car.id] != nil { return .rented }
+        return car.unavailable ? .unavailable : .available
+    }
+
+    func money(_ minor: Decimal) -> String {
+        (minor / 100).formatted(.currency(code: state.settings.currency)
+            .locale(Locale(identifier: "ru_KZ")).precision(.fractionLength(0...2)))
+    }
+
+    func carLabel(_ id: String?) -> String? {
+        id.flatMap { carsByID[$0]?.name }
+    }
+}

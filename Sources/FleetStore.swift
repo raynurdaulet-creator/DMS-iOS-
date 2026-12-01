@@ -1,0 +1,184 @@
+import Foundation
+import Combine
+
+enum FleetSource: String, Codable {
+    case demo, file, server
+    var title: String {
+        switch self {
+        case .demo: return "Демоданные"
+        case .file: return "Из файла"
+        case .server: return "С сервера"
+        }
+    }
+}
+
+struct SavedFleet: Codable {
+    let source: FleetSource
+    let date: Date
+    let snapshot: Envelope
+}
+
+enum FleetIO {
+    static func endpoint(_ address: String) throws -> URL {
+        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, var parts = URLComponents(string: text),
+              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
+        else { throw FleetError.invalidAddress }
+        while parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
+        guard let url = parts.url else { throw FleetError.invalidAddress }
+        return parts.path.hasSuffix("/api/state") ? url : url.appendingPathComponent("api").appendingPathComponent("state")
+    }
+
+    static func loadFile(_ url: URL) throws -> Envelope {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        do { return try Envelope.read(bytes) }
+        catch is DecodingError { throw FleetError.wrongFormat }
+    }
+
+    static func fetch(_ url: URL) async throws -> Envelope {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 30
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if [401, 403].contains(http.statusCode) { throw FleetError.accessDenied }
+        guard (200..<300).contains(http.statusCode) else { throw FleetError.http(http.statusCode) }
+        if response.mimeType == "text/html" { throw FleetError.accessDenied }
+        do { return try Envelope.read(bytes) }
+        catch is DecodingError { throw FleetError.wrongFormat }
+    }
+
+    static func persist(_ cache: SavedFleet, at url: URL) throws {
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let bytes = try JSONEncoder().encode(cache)
+        #if os(iOS)
+        try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try bytes.write(to: url, options: .atomic)
+        #endif
+    }
+}
+
+@MainActor
+final class FleetStore: ObservableObject {
+    @Published private(set) var report: FleetReport
+    @Published private(set) var source: FleetSource = .demo
+    @Published private(set) var saved: SavedFleet?
+    @Published private(set) var busy = false
+    @Published private(set) var restoring = true
+    @Published private(set) var problem: String?
+    @Published var serverAddress: String
+
+    private let cacheURL: URL
+    private let defaults: UserDefaults
+    private var restoreStarted = false
+
+    init(defaults: UserDefaults = .standard, cacheURL: URL? = nil) {
+        self.defaults = defaults
+        self.cacheURL = cacheURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("DMS", isDirectory: true).appendingPathComponent("snapshot.json")
+        let host = (Bundle.main.object(forInfoDictionaryKey: "DMSDefaultServerHost") as? String) ?? ""
+        serverAddress = defaults.string(forKey: "dms.server") ?? (host.isEmpty ? "" : "https://" + host)
+        report = FleetReport(Envelope.demo().state)
+    }
+
+    func restore() async {
+        guard !restoreStarted else { return }
+        restoreStarted = true
+        defer { restoring = false }
+        let url = cacheURL
+        do {
+            let cached = try await Task.detached(priority: .userInitiated) { () throws -> SavedFleet? in
+                guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return try JSONDecoder().decode(SavedFleet.self, from: Data(contentsOf: url))
+            }.value
+            saved = cached
+            if let cached, !defaults.bool(forKey: "dms.prefersDemo") {
+                report = await Self.makeReport(cached.snapshot)
+                source = cached.source
+            }
+        } catch {
+            problem = "Не удалось открыть сохранённый снимок. Можно повторно импортировать исходный JSON."
+        }
+    }
+
+    func importFile(_ url: URL) async {
+        guard !busy, !restoring else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do {
+            let snapshot = try await Task.detached(priority: .userInitiated) { try FleetIO.loadFile(url) }.value
+            try await accept(snapshot, source: .file)
+        } catch { problem = error.localizedDescription }
+    }
+
+    func refresh() async {
+        guard !busy, !restoring else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do {
+            let url = try FleetIO.endpoint(serverAddress)
+            let snapshot = try await FleetIO.fetch(url)
+            try await accept(snapshot, source: .server)
+            defaults.set(url.absoluteString, forKey: "dms.server")
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func accept(_ snapshot: Envelope, source: FleetSource) async throws {
+        let cache = SavedFleet(source: source, date: .now, snapshot: snapshot)
+        let url = cacheURL
+        let newReport = try await Task.detached(priority: .userInitiated) {
+            let report = FleetReport(snapshot.state)
+            try FleetIO.persist(cache, at: url)
+            return report
+        }.value
+        report = newReport
+        saved = cache
+        self.source = source
+        defaults.set(false, forKey: "dms.prefersDemo")
+    }
+
+    private static func makeReport(_ snapshot: Envelope) async -> FleetReport {
+        await Task.detached(priority: .userInitiated) { FleetReport(snapshot.state) }.value
+    }
+
+    func showDemo() {
+        guard !busy, !restoring else { return }
+        report = FleetReport(Envelope.demo().state)
+        source = .demo
+        defaults.set(true, forKey: "dms.prefersDemo")
+        problem = nil
+    }
+
+    func showSaved() async {
+        guard !busy, !restoring, let saved else { return }
+        busy = true
+        report = await Self.makeReport(saved.snapshot)
+        source = saved.source
+        defaults.set(false, forKey: "dms.prefersDemo")
+        problem = nil
+        busy = false
+    }
+
+    func updateDay() async {
+        guard !busy, !restoring,
+              FleetDay.key(.now, zone: report.state.settings.timezone) != report.today else { return }
+        if source == .demo { showDemo() } else { await showSaved() }
+    }
+
+    func showImportError(_ error: Error) {
+        guard (error as NSError).code != NSUserCancelledError else { return }
+        problem = error.localizedDescription
+    }
+}
