@@ -16,6 +16,33 @@ struct SavedFleet: Codable {
     let source: FleetSource
     let date: Date
     let snapshot: Envelope
+
+    private enum CodingKeys: String, CodingKey { case source, date, document, snapshot }
+
+    init(source: FleetSource, date: Date, snapshot: Envelope) {
+        self.source = source
+        self.date = date
+        self.snapshot = snapshot
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        source = try fields.decode(FleetSource.self, forKey: .source)
+        date = try fields.decode(Date.self, forKey: .date)
+        if let document = try fields.decodeIfPresent(Data.self, forKey: .document) {
+            snapshot = try Envelope.read(document)
+        } else {
+            snapshot = try fields.decode(Envelope.self, forKey: .snapshot)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(source, forKey: .source)
+        try fields.encode(date, forKey: .date)
+        let document = try snapshot.originalJSON ?? JSONEncoder().encode(snapshot)
+        try fields.encode(document, forKey: .document)
+    }
 }
 
 enum FleetIO {
@@ -34,7 +61,8 @@ enum FleetIO {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-        do { return try Envelope.read(bytes) }
+        let json = try url.pathExtension.lowercased() == "zip" ? FleetArchive.exportJSON(in: bytes) : bytes
+        do { return try Envelope.read(json) }
         catch is DecodingError { throw FleetError.wrongFormat }
     }
 
@@ -79,11 +107,14 @@ final class FleetStore: ObservableObject {
     @Published var serverAddress: String
 
     private let cacheURL: URL
+    private let initialDocument: URL?
     private let defaults: UserDefaults
     private var restoreStarted = false
 
-    init(defaults: UserDefaults = .standard, cacheURL: URL? = nil) {
+    init(defaults: UserDefaults = .standard, cacheURL: URL? = nil,
+         initialDocument: URL? = Bundle.main.url(forResource: "autopark", withExtension: "json", subdirectory: "DMSLocalImport.bundle")) {
         self.defaults = defaults
+        self.initialDocument = initialDocument
         self.cacheURL = cacheURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("DMS", isDirectory: true).appendingPathComponent("snapshot.json")
         let host = (Bundle.main.object(forInfoDictionaryKey: "DMSDefaultServerHost") as? String) ?? ""
@@ -102,9 +133,14 @@ final class FleetStore: ObservableObject {
                 return try JSONDecoder().decode(SavedFleet.self, from: Data(contentsOf: url))
             }.value
             saved = cached
-            if let cached, !defaults.bool(forKey: "dms.prefersDemo") {
-                report = await Self.makeReport(cached.snapshot)
-                source = cached.source
+            if let cached {
+                if !defaults.bool(forKey: "dms.prefersDemo") {
+                    report = await Self.makeReport(cached.snapshot)
+                    source = cached.source
+                }
+            } else if let initialDocument {
+                let snapshot = try await Task.detached(priority: .userInitiated) { try FleetIO.loadFile(initialDocument) }.value
+                try await accept(snapshot, source: .file)
             }
         } catch {
             problem = "Не удалось открыть сохранённый снимок. Можно повторно импортировать исходный JSON."

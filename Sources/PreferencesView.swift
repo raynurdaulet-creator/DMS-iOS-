@@ -25,14 +25,17 @@ struct PreferencesView: View {
                 if store.source != .demo, let saved = store.saved {
                     LabeledContent("Снимок сохранён", value: saved.date.formatted(date: .abbreviated, time: .shortened))
                 }
-                Button { picker.isPresented = true } label: { Label("Импортировать JSON", systemImage: "doc.badge.plus") }
+                if let saved = store.saved, store.source != .demo {
+                    NavigationLink("Все записи автопарка") { ImportRecordsView(snapshot: saved.snapshot) }
+                }
+                Button { picker.isPresented = true } label: { Label("Импортировать ZIP или JSON", systemImage: "doc.badge.plus") }
                 if store.source != .demo {
                     Button("Показать демоданные") { store.showDemo() }
                 } else if store.saved != nil {
                     Button("Открыть сохранённые данные") { Task { await store.showSaved() } }
                 }
             } header: { Text("Данные автопарка") }
-              footer: { Text("Выберите файл autopark-…json из экспорта веб-версии. Сохранённый снимок доступен на этом устройстве без интернета.") }
+              footer: { Text("Выберите ZIP с экспортом сайта или файл autopark-…json. Все записи доступны на этом устройстве без интернета.") }
               .disabled(store.busy).listRowBackground(DMSColor.surface)
             Section {
                 TextField("https://адрес-сайта.kz", text: $store.serverAddress)
@@ -57,7 +60,7 @@ struct PreferencesView: View {
         }
         .scrollContentBackground(.hidden).background(DMSColor.screen)
         .navigationTitle("Настройки")
-        .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: [.zip, .json], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
                 if let url = urls.first { Task { await store.importFile(url) } }

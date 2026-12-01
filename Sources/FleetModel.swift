@@ -7,6 +7,14 @@ struct Car: Codable, Identifiable {
     let unavailable: Bool
     var nextServiceDate: String?
     var nextServiceKm: Int?
+    var year: String?
+    var notes: String?
+}
+
+struct Renter: Codable, Identifiable {
+    let id, name: String
+    var phone: String?
+    var notes: String?
 }
 
 struct Rental: Codable, Identifiable {
@@ -14,6 +22,10 @@ struct Rental: Codable, Identifiable {
     let rate: Int
     var openingDebt: Int?
     var plannedEnd: String?
+    var renterId: String?
+    var startKm: Int?
+    var endKm: Int?
+    var notes: String?
 }
 
 struct Transaction: Codable, Identifiable {
@@ -22,17 +34,41 @@ struct Transaction: Codable, Identifiable {
     var carId: String?
     var rentalId: String?
     var method: String?
+    var notes: String?
 }
 
 struct Service: Codable, Identifiable {
     let id, carId, date, type: String
     let cost: Int
     var odometer: Int?
+    var nextDate: String?
+    var nextKm: Int?
+    var notes: String?
 }
 
 struct DayRule: Codable {
     let rentalId, date: String
     let amount: Int
+    var kind: String?
+    var reason: String?
+}
+
+struct Reminder: Codable, Identifiable {
+    let id, carId, type: String
+    var date: String?
+    var km: Int?
+    var notes: String?
+    var completedDate: String?
+}
+
+struct AttachmentInfo: Codable, Identifiable {
+    let id, name: String
+    var mime: String?
+    var size: Int?
+    var carId: String?
+    var recordId: String?
+    var recordType: String?
+    var createdAt: String?
 }
 
 struct Settings: Codable {
@@ -47,23 +83,32 @@ struct FleetState: Codable {
     let transactions: [Transaction]
     let services: [Service]
     var dayRules: [DayRule]?
+    var renters: [Renter]?
+    var reminders: [Reminder]?
 }
 
 struct Envelope: Codable {
     var version: Int?
     let state: FleetState
     var exportedAt: String?
+    var attachments: [AttachmentInfo]?
+    // Imported bytes retain unrecognised fields, date spelling and monetary precision.
+    private(set) var originalJSON: Data? = nil
+
+    private enum CodingKeys: String, CodingKey { case version, state, exportedAt, attachments }
 
     static func read(_ bytes: Data) throws -> Self {
         let bom = Data([0xEF, 0xBB, 0xBF])
         let json = bytes.starts(with: bom) ? Data(bytes.dropFirst(3)) : bytes
-        let snapshot = try JSONDecoder().decode(Self.self, from: json)
+        var snapshot = try JSONDecoder().decode(Self.self, from: json)
         let state = snapshot.state
         func unique<T: Identifiable>(_ items: [T]) -> Bool {
             Set(items.map(\.id)).count == items.count
         }
         guard unique(state.cars), unique(state.rentals), unique(state.transactions),
-              unique(state.services) else { throw FleetError.duplicateIDs }
+              unique(state.services), unique(state.renters ?? []), unique(state.reminders ?? []),
+              unique(snapshot.attachments ?? []) else { throw FleetError.duplicateIDs }
+        snapshot.originalJSON = bytes
         return snapshot
     }
 }
