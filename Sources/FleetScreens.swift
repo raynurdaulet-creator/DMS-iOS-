@@ -440,7 +440,7 @@ struct ServiceView: View {
                         NavigationLink { VehicleView(carID: car.id) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(car.name).font(.headline)
-                                Text(schedule(for: car)).font(.subheadline).foregroundStyle(.secondary)
+                                Text(car.serviceSchedule).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -460,11 +460,5 @@ struct ServiceView: View {
                 }
             }.listRowBackground(DMSColor.surface)
         }.dmsList().navigationTitle("Обслуживание")
-    }
-
-    private func schedule(for car: Car) -> String {
-        let date = car.nextServiceDate.flatMap { $0.isEmpty ? nil : FleetDay.display($0) }
-        let km = car.nextServiceKm.flatMap { $0 > 0 ? "\($0.formatted()) км" : nil }
-        return [date, km].compactMap { $0 }.joined(separator: " · ")
     }
 }

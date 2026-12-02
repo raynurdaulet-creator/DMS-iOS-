@@ -22,6 +22,11 @@ enum ModelChecks {
                                services: [], dayRules: [DayRule(rentalId: "r1", date: "2026-11-30", amount: 0),
                                                        DayRule(rentalId: "r1", date: "2026-12-01", amount: 500)])
         let report = FleetReport(state, now: moment)
+        let week = report.receiptsLastWeek
+        precondition(week.count == 7 && week.first?.date == "2026-11-26" && week.last?.date == report.today)
+        precondition(week.first?.amount == 0 && week.first { $0.date == "2026-11-30" }?.amount == 2_000)
+        precondition(week.first { $0.date == "2026-12-01" }?.amount == 700 && week.last?.amount == 0)
+        precondition(week.reduce(Decimal.zero) { $0 + $1.amount } == 2_700)
         precondition(report.today == "2026-12-02" && report.serviceDue.map(\.id) == ["a"])
         precondition(report.status(of: a) == .rented && report.status(of: b) == .available && report.status(of: c) == .unavailable)
         precondition(report.monthReceipts == 700 && report.receipts == 2_700)

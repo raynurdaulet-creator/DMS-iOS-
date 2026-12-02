@@ -475,3 +475,33 @@ struct PaymentMonth {
         }
     }
 }
+
+struct DailyReceipts: Identifiable {
+    let date: String
+    let amount: Decimal
+    var id: String { date }
+}
+
+extension FleetReport {
+    var receiptsLastWeek: [DailyReceipts] {
+        guard let end = FleetDay.date(today) else { return [] }
+        let calendar = FleetDay.calendar()
+        let days = (-6...0).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: end).map { FleetDay.key($0, zone: "UTC") }
+        }
+        guard let first = days.first else { return [] }
+        var amounts: [String: Decimal] = [:]
+        for payment in payments.prefix(while: { $0.date >= first }) {
+            amounts[payment.date, default: 0] += Decimal(payment.amount)
+        }
+        return days.map { DailyReceipts(date: $0, amount: amounts[$0, default: 0]) }
+    }
+}
+
+extension Car {
+    var serviceSchedule: String {
+        let date = nextServiceDate.flatMap { $0.isEmpty ? nil : FleetDay.display($0) }
+        let km = nextServiceKm.flatMap { $0 > 0 ? "\($0.formatted()) км" : nil }
+        return [date, km].compactMap { $0 }.joined(separator: " · ")
+    }
+}
