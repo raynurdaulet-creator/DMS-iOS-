@@ -26,91 +26,123 @@ struct DMSApp: App {
     }
 }
 
+enum PaymentDestination: Hashable {
+    case history
+    case vehicle(String)
+}
+
+@MainActor
+private final class TabNavigation: ObservableObject {
+    @Published var garage: [String] = []
+    @Published var payments: [PaymentDestination] = []
+}
+
 struct DMSRoot: View {
+    @StateObject private var navigation = TabNavigation()
     @SceneStorage("dms.tab") private var tab = 0
     @Binding var theme: String
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack { OverviewView(openGarage: { tab = 1 }) }
+            NavigationStack {
+                OverviewView(openGarage: {
+                    navigation.garage.removeAll()
+                    tab = 1
+                }, openPayments: {
+                    navigation.payments.removeAll()
+                    tab = 2
+                })
+            }
                 .tabItem { Label("Обзор", systemImage: "square.grid.2x2") }.tag(0)
-            NavigationStack { GarageView() }
+            NavigationStack(path: $navigation.garage) {
+                GarageView().navigationDestination(for: String.self) { VehicleView(carID: $0) }
+            }
                 .tabItem { Label("Гараж", systemImage: "car.side") }.tag(1)
-            NavigationStack { PaymentsView() }
+            NavigationStack(path: $navigation.payments) {
+                PaymentsView().navigationDestination(for: PaymentDestination.self) { destination in
+                    switch destination {
+                    case .history: PaymentHistoryView()
+                    case .vehicle(let id): VehicleView(carID: id)
+                    }
+                }
+            }
                 .tabItem { Label("Оплаты", systemImage: "wallet.bifold") }.tag(2)
             NavigationStack { ServiceView() }
                 .tabItem { Label("ТО", systemImage: "wrench.and.screwdriver") }.tag(3)
             NavigationStack { PreferencesView(theme: $theme) }
-                .tabItem { Label("Ещё", systemImage: "slider.horizontal.3") }.tag(4)
+                .tabItem { Label("Ещё", systemImage: "ellipsis") }.tag(4)
         }
     }
 }
 
 enum DMSColor {
-    private static func adaptive(_ day: UInt32, _ night: UInt32) -> Color {
-        Color(uiColor: UIColor { traits in
-            let rgb = traits.userInterfaceStyle == .dark ? night : day
-            return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
-                           green: CGFloat((rgb >> 8) & 255) / 255,
-                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
-        })
-    }
-    static let accent = adaptive(0x2154AE, 0x8FB7FF)
-    static let screen = adaptive(0xF2F5FA, 0x0A1220)
-    static let surface = adaptive(0xFFFFFF, 0x152235)
-    static let tint = adaptive(0xE9F0FC, 0x21344E)
-    static let green = adaptive(0x087452, 0x72D9AA)
-    static let amber = adaptive(0x895110, 0xFFC47D)
+    static let accent = Color(uiColor: .systemBlue)
+    static let screen = Color(uiColor: .systemGroupedBackground)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let tint = accent.opacity(0.10)
+    static let green = Color(uiColor: .systemGreen)
+    static let amber = Color(uiColor: .systemOrange)
 }
 
 extension View {
-    func dmsCard() -> some View {
-        padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(DMSColor.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-
     func dmsList() -> some View {
-        listStyle(.insetGrouped).scrollContentBackground(.hidden).background(DMSColor.screen)
+        listStyle(.insetGrouped)
     }
 }
 
 struct StatusLabel: View {
     let status: CarStatus
     var body: some View {
-        let color = status == .rented ? DMSColor.accent : status == .available ? DMSColor.green : DMSColor.amber
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(status.rawValue)
+        Label {
+            Text(status.rawValue).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(color)
         }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(color)
+        .font(.subheadline)
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var symbol: String {
+        switch status {
+        case .rented: return "key.fill"
+        case .available: return "checkmark.circle.fill"
+        case .unavailable: return "pause.circle.fill"
+        }
+    }
+
+    private var color: Color {
+        switch status {
+        case .rented: return DMSColor.accent
+        case .available: return DMSColor.green
+        case .unavailable: return DMSColor.amber
+        }
     }
 }
 
 struct CarRow: View {
     let car: Car
     let status: CarStatus
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { identity; Spacer(minLength: 8); StatusLabel(status: status) }
-            VStack(alignment: .leading, spacing: 8) { identity; StatusLabel(status: status) }
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) { identity; StatusLabel(status: status) }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { identity.fixedSize(); Spacer(minLength: 8); StatusLabel(status: status) }
+                    VStack(alignment: .leading, spacing: 6) { identity; StatusLabel(status: status) }
+                }
+            }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 
     private var identity: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "car.side.fill")
-                .font(.system(size: 19, weight: .medium)).foregroundStyle(DMSColor.accent)
-                .frame(width: 42, height: 42)
-                .background(DMSColor.tint, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(car.name).font(.headline).foregroundStyle(.primary)
-                Text(car.plate).font(.caption.monospaced()).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(car.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
+            Text(car.plate).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
         }
     }
 }

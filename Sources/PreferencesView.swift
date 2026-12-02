@@ -14,11 +14,12 @@ struct PreferencesView: View {
     var body: some View {
         Form {
             Section("Оформление") {
-                Picker("Тема", selection: $theme) {
+                Picker(selection: $theme) {
                     Text("Системная").tag("system")
                     Text("Светлая").tag("light")
                     Text("Тёмная").tag("dark")
-                }
+                } label: { Label("Тема", systemImage: "circle.lefthalf.filled") }
+                .pickerStyle(.navigationLink)
             }.listRowBackground(DMSColor.surface)
             Section {
                 LabeledContent("Источник", value: store.source.title)
@@ -26,7 +27,9 @@ struct PreferencesView: View {
                     LabeledContent("Снимок сохранён", value: saved.date.formatted(date: .abbreviated, time: .shortened))
                 }
                 if store.saved != nil, store.source != .demo {
-                    NavigationLink("Все записи автопарка") { ImportRecordsView() }
+                    NavigationLink { ImportRecordsView() } label: {
+                        Label("Все записи автопарка", systemImage: "list.bullet.rectangle")
+                    }
                 }
                 Button { picker.isPresented = true } label: { Label("Импортировать ZIP или JSON", systemImage: "doc.badge.plus") }
                 if store.source != .demo {

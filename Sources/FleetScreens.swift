@@ -19,17 +19,53 @@ struct GarageView: View {
             (term.isEmpty || car.name.localizedCaseInsensitiveContains(term) || car.plate.localizedCaseInsensitiveContains(term))
         }
         List {
-            if cars.isEmpty {
-                ContentUnavailableView(report.state.cars.isEmpty ? "В гараже пока пусто" : "Автомобили не найдены",
-                                       systemImage: "car.side",
-                                       description: report.state.cars.isEmpty ? nil : Text("Измените поиск или фильтр статуса."))
-                    .listRowBackground(Color.clear)
+            if report.state.cars.isEmpty {
+                ContentUnavailableView {
+                    Label("В гараже пока пусто", systemImage: "car.side")
+                } description: {
+                    Text("Добавьте первую машину, чтобы вести учёт.")
+                } actions: {
+                    Button("Добавить машину") { search.adding = true }
+                }
+                .listRowBackground(Color.clear)
             } else {
-                ForEach(cars) { car in
-                    NavigationLink { VehicleView(carID: car.id) } label: {
-                        CarRow(car: car, status: report.status(of: car))
+                Section {
+                    if cars.isEmpty {
+                        ContentUnavailableView {
+                            Label("Автомобили не найдены", systemImage: "magnifyingglass")
+                        } description: {
+                            Text("Попробуйте другой госномер или статус.")
+                        } actions: {
+                            Button("Сбросить поиск и фильтр") {
+                                search.query = ""
+                                search.status = nil
+                            }
+                        }
+                    } else {
+                        ForEach(cars) { car in
+                            NavigationLink(value: car.id) {
+                                CarRow(car: car, status: report.status(of: car))
+                            }
+                        }
                     }
-                }.listRowBackground(DMSColor.surface)
+                } header: {
+                    HStack {
+                        Menu {
+                            Picker("Статус", selection: $search.status) {
+                                Text("Все машины").tag(Optional<CarStatus>.none)
+                                ForEach(CarStatus.allCases) { Text($0.rawValue).tag(Optional($0)) }
+                            }
+                        } label: {
+                            Label(search.status?.rawValue ?? "Все машины", systemImage: "line.3.horizontal.decrease.circle")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        }
+                        .accessibilityLabel("Фильтр статуса")
+                        .accessibilityValue(search.status?.rawValue ?? "Все машины")
+                        Spacer()
+                        Text(cars.count.formatted()).monospacedDigit()
+                            .accessibilityLabel("Машин в списке: \(cars.count)")
+                    }.textCase(nil)
+                }
             }
         }
         .dmsList().navigationTitle("Гараж")
@@ -41,16 +77,6 @@ struct GarageView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    Picker("Статус", selection: $search.status) {
-                        Text("Все статусы").tag(Optional<CarStatus>.none)
-                        ForEach(CarStatus.allCases) { Text($0.rawValue).tag(Optional($0)) }
-                    }
-                } label: {
-                    Label("Фильтр статуса", systemImage: search.status == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { search.adding = true } label: {
                     Label("Добавить машину", systemImage: "plus")
@@ -68,6 +94,8 @@ private final class VehicleDraft: ObservableObject {
 }
 
 private struct AddVehicleForm: View {
+    private enum Field: Hashable { case name, plate, odometer }
+    @FocusState private var field: Field?
     @EnvironmentObject private var store: FleetStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft = VehicleDraft()
@@ -79,14 +107,17 @@ private struct AddVehicleForm: View {
                 Section("Автомобиль") {
                     TextField("Марка и модель", text: $draft.value.name)
                         .textInputAutocapitalization(.words)
+                        .focused($field, equals: .name).submitLabel(.next).onSubmit { field = .plate }
                     TextField("Госномер", text: $draft.value.plate)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .focused($field, equals: .plate).submitLabel(.next).onSubmit { field = .odometer }
                 }.listRowBackground(DMSColor.surface)
                 Section {
                     LabeledContent("Пробег, км") {
                         TextField("0", text: $draft.value.odometer)
                             .multilineTextAlignment(.trailing).keyboardType(.numberPad)
                             .accessibilityLabel("Пробег в километрах")
+                            .focused($field, equals: .odometer)
                     }
                 } footer: {
                     Text(store.source == .demo
@@ -99,6 +130,10 @@ private struct AddVehicleForm: View {
             .scrollContentBackground(.hidden).background(DMSColor.screen)
             .navigationTitle("Новая машина").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Готово") { field = nil }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { dismiss() }.disabled(draft.saving)
                 }
@@ -141,6 +176,9 @@ struct VehicleView: View {
                 }.listRowBackground(DMSColor.surface)
                 if let rental = report.activeByCar[carID] {
                     Section("Текущая аренда") {
+                        if let renterID = rental.renterId, let renter = report.state.renters?.first(where: { $0.id == renterID }) {
+                            LabeledContent("Арендатор", value: renter.name)
+                        }
                         LabeledContent("Начало", value: FleetDay.display(rental.start))
                         if let end = rental.plannedEnd, !end.isEmpty {
                             LabeledContent("Возврат по плану", value: FleetDay.display(end))
@@ -272,9 +310,10 @@ struct RentalPaymentForm: View {
                     }
                     LabeledContent("Долг сейчас", value: report.money(balance))
                 }.listRowBackground(DMSColor.surface)
-                Section {
-                    HStack {
+                Section("Получено") {
+                    HStack(alignment: .firstTextBaseline) {
                         TextField("Сумма", text: $draft.amountText).keyboardType(.decimalPad)
+                            .font(.title2.weight(.semibold)).monospacedDigit()
                             .accessibilityLabel("Сумма оплаты")
                         Text(target.currency).foregroundStyle(.secondary)
                     }
@@ -338,7 +377,7 @@ struct LedgerRow: View {
             HStack(spacing: 12) { descriptionText; Spacer(minLength: 8); amountText }
             VStack(alignment: .leading, spacing: 6) { descriptionText; amountText }
         }
-        .padding(.vertical, 3).accessibilityElement(children: .combine)
+        .padding(.vertical, 5).accessibilityElement(children: .combine)
     }
     private var amountText: some View { Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit() }
     private var descriptionText: some View {

@@ -39,8 +39,11 @@ private func monthName(_ date: Date) -> String {
 struct PaymentsView: View {
     @EnvironmentObject private var store: FleetStore
     @StateObject private var controls = CalendarControls()
-    @ScaledMetric(relativeTo: .footnote) private var rowHeight: CGFloat = 78
-    @ScaledMetric(relativeTo: .caption) private var cellWidth: CGFloat = 50
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @SceneStorage("dms.payments.showTotals") private var showTotals = false
+    @ScaledMetric(relativeTo: .footnote) private var rowHeight: CGFloat = 68
+    @ScaledMetric(relativeTo: .caption) private var cellWidth: CGFloat = 54
+    @ScaledMetric(relativeTo: .caption) private var headerHeight: CGFloat = 48
 
     private var month: Date { controls.month ?? FleetDay.date(store.report.today)! }
 
@@ -50,6 +53,15 @@ struct PaymentsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 monthBar
+                if let car = controls.carID.flatMap({ report.carsByID[$0] }) {
+                    Button {
+                        controls.carID = nil
+                    } label: {
+                        Label(car.name + " · " + car.plate, systemImage: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .accessibilityLabel("Снять фильтр: " + car.name + ", " + car.plate)
+                }
                 summary(table)
                 controlsBar
                 if let message = controls.message {
@@ -67,14 +79,14 @@ struct PaymentsView: View {
                 } else {
                     grid(table)
                 }
-            }.padding(.horizontal, 12).padding(.bottom, 20)
+            }.padding(.horizontal, 16).padding(.bottom, 24)
         }
         .background(DMSColor.screen)
         .navigationTitle("Оплаты").navigationBarTitleDisplayMode(.inline)
         .searchable(text: $controls.search, prompt: "Машина, номер или арендатор")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                NavigationLink { PaymentHistoryView() } label: { Image(systemName: "clock.arrow.circlepath") }
+                NavigationLink(value: PaymentDestination.history) { Image(systemName: "clock.arrow.circlepath") }
                     .accessibilityLabel("История оплат")
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -99,6 +111,7 @@ struct PaymentsView: View {
         .sheet(isPresented: $controls.pickMonth) { MonthPicker(month: month) { selectMonth($0) } }
         .sheet(item: $controls.selection) { item in
             CalendarDayView(selection: item, method: controls.method)
+                .presentationDragIndicator(.visible)
         }
         .onChange(of: report.today) { _, _ in controls.jump += 1 }
     }
@@ -111,19 +124,38 @@ struct PaymentsView: View {
     }
 
     private var monthBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                monthNavigation
+                Spacer(minLength: 8)
+                todayButton
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                monthNavigation
+                todayButton
+            }
+        }
+    }
+
+    private var todayButton: some View {
+        Button("Сегодня") { selectMonth(FleetDay.date(store.report.today)!) }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule)
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+    }
+
+    private var monthNavigation: some View {
         HStack(spacing: 0) {
             Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                 .accessibilityLabel("Предыдущий месяц")
             Button { controls.pickMonth = true } label: {
                 HStack(spacing: 4) {
-                    Text(monthName(month)).font(.headline)
+                    Text(monthName(month)).font(.headline).fixedSize(horizontal: true, vertical: false)
                     Image(systemName: "chevron.down").font(.caption2)
                 }
             }.foregroundStyle(.primary)
             Button { shiftMonth(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                 .accessibilityLabel("Следующий месяц")
-            Spacer(minLength: 0)
-            Button("Сегодня") { selectMonth(FleetDay.date(store.report.today)!) }.font(.subheadline.weight(.semibold))
         }
     }
 
@@ -134,59 +166,70 @@ struct PaymentsView: View {
     }
 
     private func summary(_ table: PaymentMonth) -> some View {
-        let rows = table.rows
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { totals(rows) }
-            VStack(alignment: .leading, spacing: 8) { totals(rows) }
-        }.padding(12).background(DMSColor.surface, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    @ViewBuilder private func totals(_ rows: [PaymentMonth.Row]) -> some View {
-        metric("Получено", rows.reduce(0) { $0 + $1.received }, DMSColor.green)
-        metric("Начислено", rows.reduce(0) { $0 + $1.charged }, .primary)
-        metric("Долг сейчас", rows.reduce(0) { $0 + $1.debt }, DMSColor.amber)
-    }
-
-    private func metric(_ title: String, _ amount: Decimal, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(store.report.money(amount)).font(.subheadline.bold()).monospacedDigit()
-                .foregroundStyle(color).fixedSize(horizontal: true, vertical: false)
-        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        let received = table.rows.reduce(Decimal.zero) { $0 + $1.received }
+        return DisclosureGroup(isExpanded: $showTotals) {
+            VStack(spacing: 10) {
+                Divider()
+                LabeledContent("Начислено за месяц", value: store.report.money(table.rows.reduce(0) { $0 + $1.charged }))
+                LabeledContent("Долг на сегодня", value: store.report.money(table.rows.reduce(0) { $0 + $1.debt }))
+            }
+            .font(.subheadline).monospacedDigit()
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Text("Получено").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(store.report.money(received)).font(.headline).monospacedDigit().fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Получено").font(.subheadline).foregroundStyle(.secondary)
+                    Text(store.report.money(received)).font(.headline).monospacedDigit()
+                }
+            }.foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(DMSColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var controlsBar: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Picker("Что отметить", selection: $controls.mode) {
-                ForEach(CalendarMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            HStack {
-                Text(controls.mode == .payment ? "＋ Оплата по ставке в одно касание" :
-                     controls.mode == .off ? "Выберите день для выходного" : "Выберите день для особой ставки")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                if controls.mode == .payment {
-                    Menu {
-                        Picker("Способ оплаты", selection: $controls.method) {
-                            ForEach(PaymentMethod.allCases) { Text($0.title).tag($0) }
-                        }
-                    } label: {
-                        HStack(spacing: 3) { Text(controls.method.title); Image(systemName: "chevron.down") }.font(.caption.bold())
-                    }.accessibilityLabel("Способ быстрой оплаты, " + controls.method.title)
+            if typeSize.isAccessibilitySize {
+                modePicker.pickerStyle(.menu)
+            } else {
+                modePicker.pickerStyle(.segmented)
+            }
+            if controls.mode == .payment {
+                HStack {
+                    Text("«+» — оплата по ставке").font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Способ оплаты", selection: $controls.method) {
+                        ForEach(PaymentMethod.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.menu).labelsHidden()
+                    .accessibilityLabel("Способ быстрой оплаты")
                 }
-            }.frame(minHeight: 36)
+            } else {
+                Text(controls.mode == .off ? "Выберите день для выходного" : "Выберите день для особой ставки")
+                    .font(.footnote).foregroundStyle(.secondary).frame(minHeight: 36)
+            }
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("Что отметить", selection: $controls.mode) {
+            ForEach(CalendarMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
     }
 
     private func grid(_ table: PaymentMonth) -> some View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Автомобиль").font(.caption.bold()).padding(.leading, 8).frame(height: 44)
+                Text("Автомобиль").font(.caption.bold()).padding(.leading, 8).frame(height: headerHeight)
                 ForEach(table.rows) { row in
-                    NavigationLink { VehicleView(carID: row.id) } label: {
+                    NavigationLink(value: PaymentDestination.vehicle(row.id)) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.car.name).font(.caption.bold()).lineLimit(2)
-                            Text(row.car.plate).font(.caption2.monospaced()).foregroundStyle(DMSColor.accent)
+                            Text(row.car.name).font(.footnote.weight(.semibold)).lineLimit(2)
+                            Text(row.car.plate).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             Text(row.rentals.count > 1 ? "Аренд: \(row.rentals.count)" :
                                     (row.rentals.first?.renterId.flatMap { table.names[$0] } ?? "Без арендатора"))
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -213,7 +256,7 @@ struct PaymentsView: View {
                             }.background(today ? DMSColor.tint : Color.clear).id(date)
                         }
                         VStack(alignment: .leading, spacing: 0) {
-                            Text("Итого за месяц").font(.caption.bold()).frame(height: 44)
+                            Text("Итого за месяц").font(.caption.bold()).frame(height: headerHeight)
                             ForEach(table.rows) { row in
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(store.report.money(row.received)).foregroundStyle(DMSColor.green)
@@ -240,10 +283,13 @@ struct PaymentsView: View {
         let date = FleetDay.date(key)!
         let weekday = FleetDay.calendar().component(.weekday, from: date)
         return VStack(spacing: 1) {
-            Text(String(Int(key.suffix(2))!)).font(.subheadline.bold())
+            Text(String(Int(key.suffix(2))!)).font(.subheadline.weight(.semibold))
+                .foregroundStyle(today ? Color.white : .primary)
+                .frame(minWidth: 26, minHeight: 26)
+                .background(today ? DMSColor.accent : Color.clear, in: Circle())
             Text(["вс", "пн", "вт", "ср", "чт", "пт", "сб"][weekday - 1]).font(.caption2)
         }.foregroundStyle(today ? DMSColor.accent : (weekday == 1 || weekday == 7 ? DMSColor.amber : .primary))
-            .frame(width: cellWidth, height: 44)
+            .frame(width: cellWidth, height: headerHeight)
             .accessibilityLabel((today ? "Сегодня, " : "") + FleetDay.display(key))
     }
 
@@ -269,12 +315,15 @@ struct PaymentsView: View {
                 }
             }.foregroundStyle(tint).padding(.horizontal, 2)
                 .frame(width: cellWidth - 3, height: max(44, rowHeight - 12))
-                .background(enabled ? tint.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .background(hasMoney || off || custom ? tint.opacity(0.10) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .disabled(!enabled || day.id > store.report.today || controls.saving || store.busy)
             .accessibilityLabel([car.name, car.plate, FleetDay.display(day.id), status,
                                  "Получено " + store.report.money(day.received)].joined(separator: ", "))
+            .accessibilityHint(day.quickRental != nil && controls.mode == .payment
+                               ? "Записать оплату по суточной ставке" : enabled ? "Открыть день" : "")
             .contextMenu {
                 if enabled { Button("Открыть день") { open(car, day, mode: .payment) } }
             }
