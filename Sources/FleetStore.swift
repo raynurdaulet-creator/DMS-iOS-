@@ -97,10 +97,11 @@ enum FleetIO {
 }
 
 enum PaymentError: LocalizedError {
-    case busy, differentRental, invalidAmount, invalidDate, conflictingID
+    case busy, differentRental, invalidAmount, invalidDate, conflictingID, dayChanged
 
     var errorDescription: String? {
         switch self {
+        case .dayChanged: return "Отметка дня изменилась. Откройте ячейку ещё раз."
         case .busy: return "Данные обновляются. Повторите сохранение."
         case .differentRental: return "Данные аренды изменились. Откройте её карточку заново."
         case .invalidAmount: return "Введите сумму от 0,01 до 1 000 000 000 с точностью до двух знаков."
@@ -119,12 +120,39 @@ private actor PaymentLedger {
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
     }
 
-    func append(_ payment: RentalPayment, at url: URL) throws -> [RentalPayment] {
+    func readEdits(at url: URL) throws -> [LocalDayEdit] {
+        do { return try JSONDecoder().decode([LocalDayEdit].self, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
+    func save(_ edit: LocalDayEdit, at url: URL) throws -> [LocalDayEdit] {
+        var edits = try readEdits(at: url)
+        edits.removeAll { $0.key == edit.key && $0.carID == edit.carID && $0.currency == edit.currency && $0.isDemo == edit.isDemo }
+        edits.append(edit)
+        try FleetIO.persist(edits, at: url)
+        return edits
+    }
+
+    func remove(_ payment: RentalPayment, at url: URL) throws -> [RentalPayment] {
+        var entries = try read(at: url)
+        guard let index = entries.firstIndex(of: payment) else { throw PaymentError.dayChanged }
+        entries.remove(at: index)
+        try FleetIO.persist(entries, at: url)
+        return entries
+    }
+
+    func append(_ payment: RentalPayment, at url: URL, quick: Bool, editsURL: URL) throws -> [RentalPayment] {
         var entries = try read(at: url)
         if let existing = entries.first(where: { $0.id == payment.id }) {
             guard existing == payment else { throw PaymentError.conflictingID }
             return entries
         }
+        if quick, let edit = try readEdits(at: editsURL).first(where: {
+            $0.date == payment.date && $0.rentalID == payment.rentalID && $0.carID == payment.carID
+                && $0.currency == payment.currency && $0.isDemo == payment.isDemo
+        }), edit.condition != .regular { throw PaymentError.dayChanged }
+        if quick && entries.contains(where: { $0.date == payment.date && $0.carID == payment.carID
+            && $0.currency == payment.currency && $0.isDemo == payment.isDemo }) { throw PaymentError.dayChanged }
         entries.append(payment)
         try FleetIO.persist(entries, at: url)
         return entries
@@ -143,6 +171,8 @@ final class FleetStore: ObservableObject {
 
     private let cacheURL: URL
     private var ledgerURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("payments.json") }
+    private var editsURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("days.json") }
+    private var dayEdits: [LocalDayEdit] = []
     private var localPayments: [RentalPayment] = []
     private let initialDocument: URL?
     private let defaults: UserDefaults
@@ -166,10 +196,12 @@ final class FleetStore: ObservableObject {
         let url = cacheURL
         do {
             localPayments = try await PaymentLedger.shared.read(at: ledgerURL)
-            report = FleetReport(Envelope.demo().state, localPayments: localPayments, isDemo: true)
         } catch {
             problem = "Не удалось прочитать оплаты, записанные на этом устройстве."
         }
+        do { dayEdits = try await PaymentLedger.shared.readEdits(at: editsURL) }
+        catch { problem = "Не удалось прочитать сохранённые условия по дням." }
+        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true)
         do {
             let cached = try await Task.detached(priority: .userInitiated) { () throws -> SavedFleet? in
                 guard FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -225,13 +257,13 @@ final class FleetStore: ObservableObject {
     }
 
     private func makeReport(_ state: FleetState, source: FleetSource) async -> FleetReport {
-        let entries = localPayments
+        let entries = localPayments, edits = dayEdits
         return await Task.detached(priority: .userInitiated) {
-            FleetReport(state, localPayments: entries, isDemo: source == .demo)
+            FleetReport(state, localPayments: entries, dayEdits: edits, isDemo: source == .demo)
         }.value
     }
 
-    func recordPayment(_ payment: RentalPayment) async throws {
+    func recordPayment(_ payment: RentalPayment, quick: Bool = false) async throws {
         guard !restoring, !busy else { throw PaymentError.busy }
         let state: FleetState
         if source == .demo { state = Envelope.demo().state }
@@ -243,19 +275,55 @@ final class FleetStore: ObservableObject {
         guard (1...RentalPayment.maximumAmount).contains(payment.amount) else { throw PaymentError.invalidAmount }
         guard FleetDay.date(payment.date) != nil, payment.date <= FleetDay.key(.now, zone: state.settings.timezone)
         else { throw PaymentError.invalidDate }
+        if quick {
+            let active = state.rentals.filter { $0.carId == payment.carID && $0.covers(payment.date) }
+            guard active.count == 1, active.first?.id == payment.rentalID, rental?.rate == payment.amount,
+                  !(report.state.dayRules ?? []).contains(where: { $0.date == payment.date && $0.rentalId == payment.rentalID }),
+                  !report.payments.contains(where: { $0.date == payment.date && $0.carId == payment.carID })
+            else { throw PaymentError.dayChanged }
+        }
         let entry = payment.transaction
         if let existing = state.transactions.first(where: { $0.id == entry.id }), existing != entry {
             throw PaymentError.conflictingID
         }
         busy = true
         defer { busy = false }
-        localPayments = try await PaymentLedger.shared.append(payment, at: ledgerURL)
+        localPayments = try await PaymentLedger.shared.append(payment, at: ledgerURL, quick: quick, editsURL: editsURL)
+        report = await makeReport(state, source: source)
+    }
+
+    func undoQuickPayment(_ payment: RentalPayment) async throws {
+        guard !restoring, !busy else { throw PaymentError.busy }
+        let state = source == .demo ? Envelope.demo().state : saved?.snapshot.state
+        guard let state, payment.belongs(to: state.rentals.first { $0.id == payment.rentalID },
+                                         currency: state.settings.currency, isDemo: source == .demo),
+              !state.transactions.contains(where: { $0.id == payment.transaction.id })
+        else { throw PaymentError.dayChanged }
+        busy = true
+        defer { busy = false }
+        localPayments = try await PaymentLedger.shared.remove(payment, at: ledgerURL)
+        report = await makeReport(state, source: source)
+    }
+
+    func saveDay(_ edit: LocalDayEdit) async throws {
+        guard !restoring, !busy else { throw PaymentError.busy }
+        let state = source == .demo ? Envelope.demo().state : saved?.snapshot.state
+        guard let state, edit.isDemo == (source == .demo), edit.currency == state.settings.currency,
+              let rental = state.rentals.first(where: { $0.id == edit.rentalID && $0.carId == edit.carID })
+        else { throw PaymentError.differentRental }
+        guard FleetDay.date(edit.date) != nil, edit.date <= FleetDay.key(.now, zone: state.settings.timezone),
+              rental.covers(edit.date) else { throw PaymentError.invalidDate }
+        guard (0...RentalPayment.maximumAmount).contains(edit.amount),
+              edit.condition != .off || edit.amount == 0 else { throw PaymentError.invalidAmount }
+        busy = true
+        defer { busy = false }
+        dayEdits = try await PaymentLedger.shared.save(edit, at: editsURL)
         report = await makeReport(state, source: source)
     }
 
     func showDemo() {
         guard !busy, !restoring else { return }
-        report = FleetReport(Envelope.demo().state, localPayments: localPayments, isDemo: true)
+        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true)
         source = .demo
         defaults.set(true, forKey: "dms.prefersDemo")
         problem = nil

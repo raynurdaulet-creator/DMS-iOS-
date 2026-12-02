@@ -103,12 +103,15 @@ struct VehicleView: View {
     }
 }
 
-private struct PaymentTarget: Identifiable {
+struct PaymentTarget: Identifiable {
     let id = UUID()
     let rental: Rental
     let currency: String
     let timezone: String?
     let isDemo: Bool
+    var selectedDay: String?
+    var suggestedAmount: Int?
+    var method = PaymentMethod.transfer
 }
 
 @MainActor
@@ -152,12 +155,27 @@ private final class PaymentDraft: ObservableObject {
     @Published var errorMessage: String?
 }
 
-private struct RentalPaymentForm: View {
+struct RentalPaymentForm: View {
     @EnvironmentObject private var store: FleetStore
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var draft = PaymentDraft()
+    @StateObject private var draft: PaymentDraft
     let target: PaymentTarget
     let onSaved: (Int) -> Void
+
+    init(target: PaymentTarget, onSaved: @escaping (Int) -> Void) {
+        self.target = target
+        self.onSaved = onSaved
+        let draft = PaymentDraft()
+        draft.method = target.method
+        if let key = target.selectedDay, let date = FleetDay.date(key) {
+            let parts = FleetDay.calendar().dateComponents([.year, .month, .day], from: date)
+            draft.day = min(.now, FleetDay.calendar(in: target.timezone).date(from: parts) ?? .now)
+        }
+        if let amount = target.suggestedAmount, amount > 0 {
+            draft.amountText = (Decimal(amount) / 100).description.replacingOccurrences(of: ".", with: ",")
+        }
+        _draft = StateObject(wrappedValue: draft)
+    }
 
     var body: some View {
         let report = store.report
@@ -266,7 +284,7 @@ struct PaymentRow: View {
     }
 }
 
-struct PaymentsView: View {
+struct PaymentHistoryView: View {
     @EnvironmentObject private var store: FleetStore
     @SceneStorage("dms.payments.monthOnly") private var monthOnly = false
 
@@ -289,7 +307,7 @@ struct PaymentsView: View {
                     ForEach(items) { PaymentRow(entry: $0, report: report) }
                 }
             }.listRowBackground(DMSColor.surface)
-        }.dmsList().navigationTitle("Оплаты")
+        }.dmsList().navigationTitle("История оплат")
     }
 }
 

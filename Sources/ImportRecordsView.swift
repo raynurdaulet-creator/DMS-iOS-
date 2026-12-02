@@ -29,7 +29,7 @@ private struct ExportIndex {
     let rentals: [String: String]
     let currency: String
 
-    init(_ snapshot: Envelope, addedPayments: [Transaction]) {
+    init(_ snapshot: Envelope, addedPayments: [Transaction], dayEdits: [LocalDayEdit]) {
         let state = snapshot.state
         currency = state.settings.currency
         let carNames = Dictionary(uniqueKeysWithValues: state.cars.map { ($0.id, $0.name) })
@@ -54,6 +54,20 @@ private struct ExportIndex {
                let bytes = try? JSONEncoder().encode(addedPayments),
                let extra = (try? JSONSerialization.jsonObject(with: bytes)) as? [[String: Any]] {
                 rawRows.append(contentsOf: extra)
+            }
+            if section == .dayRules {
+                for edit in dayEdits {
+                    let i = rawRows.firstIndex { $0["rentalId"] as? String == edit.rentalID && $0["date"] as? String == edit.date }
+                    if let rule = edit.rule {
+                        var record = i.map { rawRows[$0] } ?? [:]
+                        record["rentalId"] = rule.rentalId
+                        record["date"] = rule.date
+                        record["amount"] = rule.amount
+                        record["kind"] = rule.kind
+                        record["reason"] = rule.reason
+                        if let i { rawRows[i] = record } else { rawRows.append(record) }
+                    } else if let i { rawRows.remove(at: i) }
+                }
             }
             groups[section] = rawRows.enumerated().map { ExportRow(id: $0.offset, fields: $0.element) }
         }
@@ -134,7 +148,7 @@ struct ImportRecordsView: View {
     }
 
     private func records(_ snapshot: Envelope) -> some View {
-        let index = ExportIndex(snapshot, addedPayments: store.report.addedPayments)
+        let index = ExportIndex(snapshot, addedPayments: store.report.addedPayments, dayEdits: store.report.appliedDayEdits)
         return List {
             Section {
                 ForEach(ExportSection.allCases) { section in

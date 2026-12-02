@@ -218,6 +218,7 @@ struct FleetReport {
     let carsByID: [String: Car]
     let activeByCar: [String: Rental]
     let payments: [Transaction]
+    let appliedDayEdits: [LocalDayEdit]
     let addedPayments: [Transaction]
     let services: [Service]
     let debtByRental: [String: Decimal]
@@ -226,7 +227,7 @@ struct FleetReport {
     let monthReceipts: Decimal
     let serviceDue: [Car]
 
-    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], isDemo: Bool = false) {
+    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], isDemo: Bool = false) {
         let rentals = Dictionary(imported.rentals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var knownIDs = Set(imported.transactions.map(\.id))
         let additions = localPayments.compactMap { payment -> Transaction? in
@@ -237,6 +238,16 @@ struct FleetReport {
         }
         addedPayments = additions
         var state = imported
+        appliedDayEdits = dayEdits.filter { edit in
+            guard let rental = rentals[edit.rentalID] else { return false }
+            return edit.currency == imported.settings.currency && edit.isDemo == isDemo
+                && rental.carId == edit.carID && rental.covers(edit.date)
+        }
+        if !appliedDayEdits.isEmpty {
+            let edited = Set(appliedDayEdits.map(\.key))
+            state.dayRules = (state.dayRules ?? []).filter { !edited.contains(RentalDayKey(rentalID: $0.rentalId, date: $0.date)) }
+                + appliedDayEdits.compactMap(\.rule)
+        }
         state.transactions.append(contentsOf: additions)
         self.state = state
         let today = FleetDay.key(now, zone: state.settings.timezone)
@@ -303,5 +314,115 @@ struct FleetReport {
 
     func carLabel(_ id: String?) -> String? {
         id.flatMap { carsByID[$0]?.name }
+    }
+}
+
+extension Rental {
+    func covers(_ date: String) -> Bool { start <= date && (end.isEmpty || date <= end) }
+}
+
+struct RentalDayKey: Hashable {
+    let rentalID, date: String
+}
+
+enum DayCondition: String, Codable, CaseIterable {
+    case regular, off, custom
+    var title: String {
+        switch self {
+        case .regular: return "Обычная ставка"
+        case .off: return "Выходной"
+        case .custom: return "Особая сумма"
+        }
+    }
+}
+
+struct LocalDayEdit: Codable {
+    let rentalID, carID, currency, date: String
+    let isDemo: Bool
+    let condition: DayCondition
+    let amount: Int
+    let reason: String
+
+    var key: RentalDayKey { RentalDayKey(rentalID: rentalID, date: date) }
+    var rule: DayRule? {
+        condition == .regular ? nil : DayRule(rentalId: rentalID, date: date, amount: amount,
+                                                kind: condition.rawValue, reason: reason)
+    }
+}
+
+struct PaymentDay: Identifiable {
+    let id: String
+    let inPeriod: [Rental]
+    let choices: [Rental]
+    let payments: [Transaction]
+    let rules: [String: DayRule]
+    let charged, received: Decimal
+
+    func rate(for rental: Rental) -> Int { rules[rental.id]?.amount ?? rental.rate }
+    var quickRental: Rental? {
+        guard choices.count == 1, let rental = inPeriod.first, payments.isEmpty,
+              rules[rental.id] == nil, rental.rate > 0 else { return nil }
+        return rental
+    }
+    var hasShortfall: Bool {
+        inPeriod.contains { rental in
+            let paid = payments.filter { $0.rentalId == rental.id }.reduce(Decimal.zero) { $0 + Decimal($1.amount) }
+            return paid < Decimal(rate(for: rental))
+        }
+    }
+}
+
+struct PaymentMonth {
+    struct Row: Identifiable {
+        var id: String { car.id }
+        let car: Car
+        let rentals: [Rental]
+        let days: [PaymentDay]
+        let debt: Decimal
+        var received: Decimal { days.reduce(0) { $0 + $1.received } }
+        var charged: Decimal { days.reduce(0) { $0 + $1.charged } }
+    }
+    let dates: [String]
+    let rows: [Row]
+    let names: [String: String]
+
+    init(report: FleetReport, month: Date, query: String = "", carID: String? = nil) {
+        let calendar = FleetDay.calendar()
+        let start = calendar.dateInterval(of: .month, for: month)!.start
+        let dates = calendar.range(of: .day, in: .month, for: start)!.map { day in
+            FleetDay.key(calendar.date(byAdding: .day, value: day - 1, to: start)!, zone: "UTC")
+        }
+        self.dates = dates
+        let first = dates[0], last = dates[dates.count - 1]
+        let names = Dictionary(uniqueKeysWithValues: (report.state.renters ?? []).map { ($0.id, $0.name) })
+        self.names = names
+        let rentalsByCar = Dictionary(grouping: report.state.rentals, by: \.carId)
+        let payments = report.payments.filter { $0.date >= first && $0.date <= last }
+        let paymentsByCar = Dictionary(grouping: payments, by: \.carId)
+        let rules = Dictionary(grouping: (report.state.dayRules ?? []).filter { $0.date >= first && $0.date <= last }, by: \.rentalId)
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        rows = report.state.cars.compactMap { car in
+            guard carID == nil || carID == car.id else { return nil }
+            let rentals = (rentalsByCar[car.id] ?? []).sorted { $0.start < $1.start }
+            let labels = [car.name, car.plate] + rentals.compactMap { $0.renterId.flatMap { names[$0] } }
+            guard search.isEmpty || labels.joined(separator: " ").localizedCaseInsensitiveContains(search) else { return nil }
+            let receipts = paymentsByCar[car.id] ?? []
+            let receiptRentals = Set(receipts.compactMap(\.rentalId))
+            let visibleRentals = rentals.filter { ($0.start <= last && ($0.end.isEmpty || $0.end >= first)) || receiptRentals.contains($0.id) }
+            let byDay = Dictionary(grouping: receipts, by: \.date)
+            let dayRules = Dictionary(grouping: visibleRentals.flatMap { rules[$0.id] ?? [] }, by: \.date)
+            let days = dates.map { date in
+                let active = date <= report.today ? visibleRentals.filter { $0.covers(date) } : []
+                let entries = byDay[date] ?? []
+                let ids = Set(active.map(\.id) + entries.compactMap(\.rentalId))
+                let conditions = Dictionary((dayRules[date] ?? []).map { ($0.rentalId, $0) }, uniquingKeysWith: { first, _ in first })
+                return PaymentDay(id: date, inPeriod: active, choices: visibleRentals.filter { ids.contains($0.id) },
+                                  payments: entries, rules: conditions,
+                                  charged: active.reduce(0) { $0 + Decimal(conditions[$1.id]?.amount ?? $1.rate) },
+                                  received: entries.reduce(0) { $0 + Decimal($1.amount) })
+            }
+            return Row(car: car, rentals: visibleRentals, days: days,
+                       debt: rentals.reduce(0) { $0 + (report.debtByRental[$1.id] ?? 0) })
+        }
     }
 }
