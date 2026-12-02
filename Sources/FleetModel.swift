@@ -11,6 +11,45 @@ struct Car: Codable, Identifiable {
     var notes: String?
 }
 
+extension Car {
+    var plateKey: String {
+        plate.uppercased().components(separatedBy: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "-"))).joined()
+    }
+}
+
+enum GarageError: LocalizedError {
+    case missingName, invalidPlate, invalidOdometer, duplicatePlate
+
+    var errorDescription: String? {
+        switch self {
+        case .missingName: return "Введите марку и модель автомобиля."
+        case .invalidPlate: return "Введите госномер автомобиля."
+        case .invalidOdometer: return "Пробег должен быть целым числом от 0 до 10 000 000 км."
+        case .duplicatePlate: return "Автомобиль с таким госномером уже есть в гараже."
+        }
+    }
+}
+
+struct NewVehicle {
+    var id = UUID()
+    var name = ""
+    var plate = ""
+    var odometer = ""
+
+    func car() throws -> Car {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let plate = plate.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !name.isEmpty && name.count <= 2000 else { throw GarageError.missingName }
+        guard plate.rangeOfCharacter(from: .alphanumerics) != nil && plate.count <= 2000 else { throw GarageError.invalidPlate }
+        let digits = odometer.components(separatedBy: .whitespacesAndNewlines).joined()
+        guard digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let km = Int(digits.isEmpty ? "0" : digits), (0...10_000_000).contains(km)
+        else { throw GarageError.invalidOdometer }
+        return Car(id: id.uuidString.lowercased(), name: name, plate: plate, odometer: km, unavailable: false,
+                   nextServiceDate: "", nextServiceKm: 0, year: "", notes: "")
+    }
+}
+
 struct Renter: Codable, Identifiable {
     let id, name: String
     var phone: String?
@@ -127,7 +166,7 @@ struct Settings: Codable {
 
 struct FleetState: Codable {
     let settings: Settings
-    let cars: [Car]
+    var cars: [Car]
     let rentals: [Rental]
     var transactions: [Transaction]
     let services: [Service]
@@ -219,6 +258,7 @@ struct FleetReport {
     let activeByCar: [String: Rental]
     let payments: [Transaction]
     let appliedDayEdits: [LocalDayEdit]
+    let addedCars: [Car]
     let addedPayments: [Transaction]
     let services: [Service]
     let debtByRental: [String: Decimal]
@@ -227,7 +267,7 @@ struct FleetReport {
     let monthReceipts: Decimal
     let serviceDue: [Car]
 
-    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], isDemo: Bool = false) {
+    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], deviceCars: [Car] = [], isDemo: Bool = false) {
         let rentals = Dictionary(imported.rentals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var knownIDs = Set(imported.transactions.map(\.id))
         let additions = localPayments.compactMap { payment -> Transaction? in
@@ -238,6 +278,15 @@ struct FleetReport {
         }
         addedPayments = additions
         var state = imported
+        var seenCarIDs = Set(imported.cars.map(\.id))
+        var seenPlates = Set(imported.cars.map(\.plateKey))
+        addedCars = isDemo ? [] : deviceCars.filter { car in
+            guard !seenCarIDs.contains(car.id), !seenPlates.contains(car.plateKey) else { return false }
+            seenCarIDs.insert(car.id)
+            seenPlates.insert(car.plateKey)
+            return true
+        }
+        state.cars.append(contentsOf: addedCars)
         appliedDayEdits = dayEdits.filter { edit in
             guard let rental = rentals[edit.rentalID] else { return false }
             return edit.currency == imported.settings.currency && edit.isDemo == isDemo

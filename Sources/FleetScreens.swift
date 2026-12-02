@@ -4,6 +4,7 @@ import SwiftUI
 private final class GarageSearch: ObservableObject {
     @Published var query = ""
     @Published var status: CarStatus?
+    @Published var adding = false
 }
 
 struct GarageView: View {
@@ -33,8 +34,14 @@ struct GarageView: View {
         }
         .dmsList().navigationTitle("Гараж")
         .searchable(text: $search.query, prompt: "Модель или госномер")
+        .sheet(isPresented: $search.adding) {
+            AddVehicleForm {
+                search.query = ""
+                search.status = nil
+            }
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Picker("Статус", selection: $search.status) {
                         Text("Все статусы").tag(Optional<CarStatus>.none)
@@ -44,6 +51,77 @@ struct GarageView: View {
                     Label("Фильтр статуса", systemImage: search.status == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { search.adding = true } label: {
+                    Label("Добавить машину", systemImage: "plus")
+                }.disabled(store.restoring || store.busy)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class VehicleDraft: ObservableObject {
+    @Published var value = NewVehicle()
+    @Published var error: String?
+    @Published var saving = false
+}
+
+private struct AddVehicleForm: View {
+    @EnvironmentObject private var store: FleetStore
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var draft = VehicleDraft()
+    let onSaved: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Автомобиль") {
+                    TextField("Марка и модель", text: $draft.value.name)
+                        .textInputAutocapitalization(.words)
+                    TextField("Госномер", text: $draft.value.plate)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                }.listRowBackground(DMSColor.surface)
+                Section {
+                    LabeledContent("Пробег, км") {
+                        TextField("0", text: $draft.value.odometer)
+                            .multilineTextAlignment(.trailing).keyboardType(.numberPad)
+                            .accessibilityLabel("Пробег в километрах")
+                    }
+                } footer: {
+                    Text(store.source == .demo
+                         ? "Машина сохранится на этом устройстве в вашем рабочем гараже. После сохранения он откроется автоматически."
+                         : "Машина сохранится в гараже на этом устройстве.")
+                }.listRowBackground(DMSColor.surface)
+                if let error = draft.error { Text(error).foregroundStyle(DMSColor.amber) }
+            }
+            .disabled(draft.saving)
+            .scrollContentBackground(.hidden).background(DMSColor.screen)
+            .navigationTitle("Новая машина").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }.disabled(draft.saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Сохранить") { save() }
+                        .disabled(draft.saving || store.busy || draft.value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || draft.value.plate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }.interactiveDismissDisabled(draft.saving)
+    }
+
+    private func save() {
+        guard !draft.saving else { return }
+        draft.saving = true
+        draft.error = nil
+        Task {
+            defer { draft.saving = false }
+            do {
+                try await store.addVehicle(draft.value)
+                onSaved()
+                dismiss()
+            } catch { draft.error = error.localizedDescription }
         }
     }
 }

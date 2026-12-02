@@ -45,7 +45,7 @@ struct OverviewView: View {
         .navigationTitle("DMS")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Label(store.source.title, systemImage: store.source == .demo ? "circle.dotted" : store.source == .file ? "doc" : "arrow.triangle.2.circlepath")
+                Label(store.source.title, systemImage: store.source == .device ? "car.side" : store.source == .demo ? "circle.dotted" : store.source == .file ? "doc" : "arrow.triangle.2.circlepath")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }

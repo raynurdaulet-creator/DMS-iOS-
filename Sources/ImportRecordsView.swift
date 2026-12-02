@@ -29,10 +29,10 @@ private struct ExportIndex {
     let rentals: [String: String]
     let currency: String
 
-    init(_ snapshot: Envelope, addedPayments: [Transaction], dayEdits: [LocalDayEdit]) {
+    init(_ snapshot: Envelope, addedCars: [Car], addedPayments: [Transaction], dayEdits: [LocalDayEdit]) {
         let state = snapshot.state
         currency = state.settings.currency
-        let carNames = Dictionary(uniqueKeysWithValues: state.cars.map { ($0.id, $0.name) })
+        let carNames = Dictionary(uniqueKeysWithValues: (state.cars + addedCars).map { ($0.id, $0.name) })
         let renterNames = Dictionary(uniqueKeysWithValues: (state.renters ?? []).map { ($0.id, $0.name) })
         cars = carNames
         renters = renterNames
@@ -50,8 +50,13 @@ private struct ExportIndex {
         for section in ExportSection.allCases {
             let parent = section == .attachments ? document : stateFields
             var rawRows = parent[section.rawValue] as? [[String: Any]] ?? []
-            if section == .transactions, !addedPayments.isEmpty,
-               let bytes = try? JSONEncoder().encode(addedPayments),
+            let additions: Data?
+            switch section {
+            case .cars where !addedCars.isEmpty: additions = try? JSONEncoder().encode(addedCars)
+            case .transactions where !addedPayments.isEmpty: additions = try? JSONEncoder().encode(addedPayments)
+            default: additions = nil
+            }
+            if let bytes = additions,
                let extra = (try? JSONSerialization.jsonObject(with: bytes)) as? [[String: Any]] {
                 rawRows.append(contentsOf: extra)
             }
@@ -148,7 +153,7 @@ struct ImportRecordsView: View {
     }
 
     private func records(_ snapshot: Envelope) -> some View {
-        let index = ExportIndex(snapshot, addedPayments: store.report.addedPayments, dayEdits: store.report.appliedDayEdits)
+        let index = ExportIndex(snapshot, addedCars: store.report.addedCars, addedPayments: store.report.addedPayments, dayEdits: store.report.appliedDayEdits)
         return List {
             Section {
                 ForEach(ExportSection.allCases) { section in

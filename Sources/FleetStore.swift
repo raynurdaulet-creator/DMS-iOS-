@@ -2,10 +2,11 @@ import Foundation
 import Combine
 
 enum FleetSource: String, Codable {
-    case demo, file, server
+    case demo, file, server, device
     var title: String {
         switch self {
         case .demo: return "Демоданные"
+        case .device: return "На устройстве"
         case .file: return "Из файла"
         case .server: return "С сервера"
         }
@@ -16,6 +17,12 @@ struct SavedFleet: Codable {
     let source: FleetSource
     let date: Date
     let snapshot: Envelope
+
+    static func localGarage() -> Self {
+        let state = FleetState(settings: Settings(currency: "KZT", timezone: "Asia/Almaty"),
+                               cars: [], rentals: [], transactions: [], services: [])
+        return Self(source: .device, date: .now, snapshot: Envelope(state: state))
+    }
 
     private enum CodingKeys: String, CodingKey { case source, date, document, snapshot }
 
@@ -159,6 +166,28 @@ private actor PaymentLedger {
     }
 }
 
+private actor LocalGarage {
+    static let shared = LocalGarage()
+
+    func read(at url: URL) throws -> [Car] {
+        do { return try JSONDecoder().decode([Car].self, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
+    func add(_ car: Car, imported: [Car], at url: URL) throws -> [Car] {
+        var cars = try read(at: url)
+        guard !imported.contains(where: { $0.id == car.id || $0.plateKey == car.plateKey })
+        else { throw GarageError.duplicatePlate }
+        if let existing = cars.first(where: { $0.id == car.id }),
+           existing.plateKey == car.plateKey, existing.name == car.name, existing.odometer == car.odometer { return cars }
+        guard !cars.contains(where: { $0.id == car.id || $0.plateKey == car.plateKey })
+        else { throw GarageError.duplicatePlate }
+        cars.append(car)
+        try FleetIO.persist(cars, at: url)
+        return cars
+    }
+}
+
 @MainActor
 final class FleetStore: ObservableObject {
     @Published private(set) var report: FleetReport
@@ -170,6 +199,8 @@ final class FleetStore: ObservableObject {
     @Published var serverAddress: String
 
     private let cacheURL: URL
+    private var deviceCars: [Car] = []
+    private var carsURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("cars.json") }
     private var ledgerURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("payments.json") }
     private var editsURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("days.json") }
     private var dayEdits: [LocalDayEdit] = []
@@ -194,6 +225,8 @@ final class FleetStore: ObservableObject {
         restoreStarted = true
         defer { restoring = false }
         let url = cacheURL
+        do { deviceCars = try await LocalGarage.shared.read(at: carsURL) }
+        catch { problem = "Не удалось открыть автомобили, добавленные на этом устройстве." }
         do {
             localPayments = try await PaymentLedger.shared.read(at: ledgerURL)
         } catch {
@@ -216,6 +249,13 @@ final class FleetStore: ObservableObject {
             } else if let initialDocument {
                 let snapshot = try await Task.detached(priority: .userInitiated) { try FleetIO.loadFile(initialDocument) }.value
                 try await accept(snapshot, source: .file)
+            } else if !deviceCars.isEmpty {
+                let local = SavedFleet.localGarage()
+                saved = local
+                if !defaults.bool(forKey: "dms.prefersDemo") {
+                    report = await makeReport(local.snapshot.state, source: .device)
+                    source = .device
+                }
             }
         } catch {
             problem = "Не удалось открыть сохранённый снимок. Можно повторно импортировать исходный JSON."
@@ -257,10 +297,23 @@ final class FleetStore: ObservableObject {
     }
 
     private func makeReport(_ state: FleetState, source: FleetSource) async -> FleetReport {
-        let entries = localPayments, edits = dayEdits
+        let entries = localPayments, edits = dayEdits, cars = deviceCars
         return await Task.detached(priority: .userInitiated) {
-            FleetReport(state, localPayments: entries, dayEdits: edits, isDemo: source == .demo)
+            FleetReport(state, localPayments: entries, dayEdits: edits, deviceCars: cars, isDemo: source == .demo)
         }.value
+    }
+
+    func addVehicle(_ input: NewVehicle) async throws {
+        guard !busy, !restoring else { throw PaymentError.busy }
+        let car = try input.car()
+        let workingFleet = saved ?? SavedFleet.localGarage()
+        busy = true
+        defer { busy = false }
+        deviceCars = try await LocalGarage.shared.add(car, imported: workingFleet.snapshot.state.cars, at: carsURL)
+        saved = workingFleet
+        report = await makeReport(workingFleet.snapshot.state, source: workingFleet.source)
+        source = workingFleet.source
+        defaults.set(false, forKey: "dms.prefersDemo")
     }
 
     func recordPayment(_ payment: RentalPayment, quick: Bool = false) async throws {

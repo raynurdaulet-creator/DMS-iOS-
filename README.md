@@ -16,6 +16,10 @@ DMS — приложение для учёта автопарка на iPhone и
 
 Суммы в исходных данных заданы в сотых долях валюты. Расчёт долга включает дни выдачи и возврата, начальный долг, специальные тарифы, доплаты, скидки и платежи. Аванс по одной аренде не уменьшает долг по другой.
 
+## Добавление машины
+
+Откройте **Гараж → +**, введите марку и модель, госномер и, при желании, пробег. Нажмите **Сохранить**. Автомобиль появится в гараже и таблице оплат со свободными днями. Добавленные машины сохраняются на устройстве при перезапуске и повторном импорте. В деморежиме кнопка добавляет автомобиль в ваш рабочий гараж.
+
 ## Таблица оплат
 
 Во вкладке **Оплаты** выберите месяц. Листайте дни вправо и влево. Слева закреплены автомобиль, госномер и арендатор. Поиск работает и по бывшим арендаторам. Кнопка **Сегодня** возвращает к текущему дню. В меню справа можно выбрать машину и сохранить PDF за месяц, а кнопка часов слева открывает историю поступлений.
@@ -47,4 +51,6 @@ xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/Dem
 /tmp/dms-payment-checks
 xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Tests/CalendarChecks.swift -o /tmp/dms-calendar-checks
 /tmp/dms-calendar-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Tests/VehicleChecks.swift -o /tmp/dms-vehicle-checks
+/tmp/dms-vehicle-checks
 ```

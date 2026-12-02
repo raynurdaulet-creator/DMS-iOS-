@@ -22,7 +22,7 @@ struct PreferencesView: View {
             }.listRowBackground(DMSColor.surface)
             Section {
                 LabeledContent("Источник", value: store.source.title)
-                if store.source != .demo, let saved = store.saved {
+                if store.source == .file || store.source == .server, let saved = store.saved {
                     LabeledContent("Снимок сохранён", value: saved.date.formatted(date: .abbreviated, time: .shortened))
                 }
                 if store.saved != nil, store.source != .demo {
