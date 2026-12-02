@@ -28,13 +28,62 @@ struct Rental: Codable, Identifiable {
     var notes: String?
 }
 
-struct Transaction: Codable, Identifiable {
+struct Transaction: Codable, Identifiable, Equatable {
     let id, type, date, category: String
     let amount: Int
     var carId: String?
     var rentalId: String?
     var method: String?
     var notes: String?
+}
+
+enum PaymentMethod: String, Codable, CaseIterable, Identifiable {
+    case transfer, cash, card, other
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .transfer: return "Перевод"
+        case .cash: return "Наличные"
+        case .card: return "Карта"
+        case .other: return "Другое"
+        }
+    }
+}
+
+struct RentalPayment: Identifiable, Codable, Equatable {
+    let id: UUID
+    let rentalID, carID, currency: String
+    let isDemo: Bool
+    let amount: Int
+    let date: String
+    let method: PaymentMethod
+
+    // The original web export accepts up to this many hundredths of the fleet currency.
+    static let maximumAmount = 100_000_000_000
+
+    static func minorUnits(_ input: String) -> Int? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\u{00a0}", with: " ")
+            .replacingOccurrences(of: "\u{202f}", with: " ")
+            .replacingOccurrences(of: ",", with: ".")
+        let format = #"^(?:[0-9]+|[0-9]{1,3}(?: [0-9]{3})+)(?:\.[0-9]{1,2})?\z"#
+        guard text.range(of: format, options: .regularExpression) != nil else { return nil }
+        let parts = text.replacingOccurrences(of: " ", with: "").split(separator: ".")
+        guard let whole = Int(parts[0]), whole <= maximumAmount / 100 else { return nil }
+        let fraction = parts.count == 2 ? String(parts[1]) : ""
+        let cents = Int(fraction.padding(toLength: 2, withPad: "0", startingAt: 0)) ?? 0
+        let minor = whole * 100 + cents
+        return (1...maximumAmount).contains(minor) ? minor : nil
+    }
+
+    var transaction: Transaction {
+        Transaction(id: id.uuidString.lowercased(), type: "payment", date: date, category: "Оплата аренды",
+                    amount: amount, carId: carID, rentalId: rentalID, method: method.rawValue, notes: "")
+    }
+
+    func belongs(to rental: Rental?, currency: String, isDemo: Bool) -> Bool {
+        self.currency == currency && self.isDemo == isDemo && rental?.id == rentalID && rental?.carId == carID
+    }
 }
 
 struct Service: Codable, Identifiable {
@@ -80,7 +129,7 @@ struct FleetState: Codable {
     let settings: Settings
     let cars: [Car]
     let rentals: [Rental]
-    let transactions: [Transaction]
+    var transactions: [Transaction]
     let services: [Service]
     var dayRules: [DayRule]?
     var renters: [Renter]?
@@ -169,6 +218,7 @@ struct FleetReport {
     let carsByID: [String: Car]
     let activeByCar: [String: Rental]
     let payments: [Transaction]
+    let addedPayments: [Transaction]
     let services: [Service]
     let debtByRental: [String: Decimal]
     let totalDebt: Decimal
@@ -176,7 +226,18 @@ struct FleetReport {
     let monthReceipts: Decimal
     let serviceDue: [Car]
 
-    init(_ state: FleetState, now: Date = .now) {
+    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], isDemo: Bool = false) {
+        let rentals = Dictionary(imported.rentals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var knownIDs = Set(imported.transactions.map(\.id))
+        let additions = localPayments.compactMap { payment -> Transaction? in
+            guard payment.belongs(to: rentals[payment.rentalID], currency: imported.settings.currency, isDemo: isDemo)
+            else { return nil }
+            let entry = payment.transaction
+            return knownIDs.insert(entry.id).inserted ? entry : nil
+        }
+        addedPayments = additions
+        var state = imported
+        state.transactions.append(contentsOf: additions)
         self.state = state
         let today = FleetDay.key(now, zone: state.settings.timezone)
         self.today = today
@@ -185,8 +246,11 @@ struct FleetReport {
         let active = state.rentals.filter { cars[$0.carId] != nil && $0.start <= today && ($0.end.isEmpty || $0.end > today) }
         activeByCar = Dictionary(active.map { ($0.carId, $0) }, uniquingKeysWith: { first, _ in first })
         let booked = state.transactions.filter { $0.date <= today }
+        let localOrder = Dictionary(uniqueKeysWithValues: additions.enumerated().map { ($0.element.id, $0.offset) })
         payments = booked.filter { $0.type == "payment" }.sorted {
-            $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
+            if $0.date != $1.date { return $0.date > $1.date }
+            let left = localOrder[$0.id] ?? -1, right = localOrder[$1.id] ?? -1
+            return left == right ? $0.id < $1.id : left > right
         }
         receipts = payments.reduce(Decimal.zero) { $0 + Decimal($1.amount) }
         monthReceipts = payments.filter { $0.date.prefix(7) == today.prefix(7) }

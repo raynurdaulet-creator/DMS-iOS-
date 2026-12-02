@@ -84,15 +84,50 @@ enum FleetIO {
         catch is DecodingError { throw FleetError.wrongFormat }
     }
 
-    static func persist(_ cache: SavedFleet, at url: URL) throws {
+    static func persist<T: Encodable>(_ value: T, at url: URL) throws {
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let bytes = try JSONEncoder().encode(cache)
+        let bytes = try JSONEncoder().encode(value)
         #if os(iOS)
         try bytes.write(to: url, options: [.atomic, .completeFileProtection])
         #else
         try bytes.write(to: url, options: .atomic)
         #endif
+    }
+}
+
+enum PaymentError: LocalizedError {
+    case busy, differentRental, invalidAmount, invalidDate, conflictingID
+
+    var errorDescription: String? {
+        switch self {
+        case .busy: return "Данные обновляются. Повторите сохранение."
+        case .differentRental: return "Данные аренды изменились. Откройте её карточку заново."
+        case .invalidAmount: return "Введите сумму от 0,01 до 1 000 000 000 с точностью до двух знаков."
+        case .invalidDate: return "Выберите сегодняшнюю или прошедшую дату."
+        case .conflictingID: return "С этим идентификатором уже сохранена другая операция."
+        }
+    }
+}
+
+// Imports replace the source snapshot. Payments entered on this device live independently of it.
+private actor PaymentLedger {
+    static let shared = PaymentLedger()
+
+    func read(at url: URL) throws -> [RentalPayment] {
+        do { return try JSONDecoder().decode([RentalPayment].self, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
+    func append(_ payment: RentalPayment, at url: URL) throws -> [RentalPayment] {
+        var entries = try read(at: url)
+        if let existing = entries.first(where: { $0.id == payment.id }) {
+            guard existing == payment else { throw PaymentError.conflictingID }
+            return entries
+        }
+        entries.append(payment)
+        try FleetIO.persist(entries, at: url)
+        return entries
     }
 }
 
@@ -107,6 +142,8 @@ final class FleetStore: ObservableObject {
     @Published var serverAddress: String
 
     private let cacheURL: URL
+    private var ledgerURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("payments.json") }
+    private var localPayments: [RentalPayment] = []
     private let initialDocument: URL?
     private let defaults: UserDefaults
     private var restoreStarted = false
@@ -128,6 +165,12 @@ final class FleetStore: ObservableObject {
         defer { restoring = false }
         let url = cacheURL
         do {
+            localPayments = try await PaymentLedger.shared.read(at: ledgerURL)
+            report = FleetReport(Envelope.demo().state, localPayments: localPayments, isDemo: true)
+        } catch {
+            problem = "Не удалось прочитать оплаты, записанные на этом устройстве."
+        }
+        do {
             let cached = try await Task.detached(priority: .userInitiated) { () throws -> SavedFleet? in
                 guard FileManager.default.fileExists(atPath: url.path) else { return nil }
                 return try JSONDecoder().decode(SavedFleet.self, from: Data(contentsOf: url))
@@ -135,7 +178,7 @@ final class FleetStore: ObservableObject {
             saved = cached
             if let cached {
                 if !defaults.bool(forKey: "dms.prefersDemo") {
-                    report = await Self.makeReport(cached.snapshot)
+                    report = await makeReport(cached.snapshot.state, source: cached.source)
                     source = cached.source
                 }
             } else if let initialDocument {
@@ -174,24 +217,45 @@ final class FleetStore: ObservableObject {
     private func accept(_ snapshot: Envelope, source: FleetSource) async throws {
         let cache = SavedFleet(source: source, date: .now, snapshot: snapshot)
         let url = cacheURL
-        let newReport = try await Task.detached(priority: .userInitiated) {
-            let report = FleetReport(snapshot.state)
-            try FleetIO.persist(cache, at: url)
-            return report
-        }.value
-        report = newReport
+        try await Task.detached(priority: .userInitiated) { try FleetIO.persist(cache, at: url) }.value
+        report = await makeReport(snapshot.state, source: source)
         saved = cache
         self.source = source
         defaults.set(false, forKey: "dms.prefersDemo")
     }
 
-    private static func makeReport(_ snapshot: Envelope) async -> FleetReport {
-        await Task.detached(priority: .userInitiated) { FleetReport(snapshot.state) }.value
+    private func makeReport(_ state: FleetState, source: FleetSource) async -> FleetReport {
+        let entries = localPayments
+        return await Task.detached(priority: .userInitiated) {
+            FleetReport(state, localPayments: entries, isDemo: source == .demo)
+        }.value
+    }
+
+    func recordPayment(_ payment: RentalPayment) async throws {
+        guard !restoring, !busy else { throw PaymentError.busy }
+        let state: FleetState
+        if source == .demo { state = Envelope.demo().state }
+        else if let saved { state = saved.snapshot.state }
+        else { throw PaymentError.differentRental }
+        let rental = state.rentals.first { $0.id == payment.rentalID }
+        guard payment.belongs(to: rental, currency: state.settings.currency, isDemo: source == .demo),
+              state.cars.contains(where: { $0.id == payment.carID }) else { throw PaymentError.differentRental }
+        guard (1...RentalPayment.maximumAmount).contains(payment.amount) else { throw PaymentError.invalidAmount }
+        guard FleetDay.date(payment.date) != nil, payment.date <= FleetDay.key(.now, zone: state.settings.timezone)
+        else { throw PaymentError.invalidDate }
+        let entry = payment.transaction
+        if let existing = state.transactions.first(where: { $0.id == entry.id }), existing != entry {
+            throw PaymentError.conflictingID
+        }
+        busy = true
+        defer { busy = false }
+        localPayments = try await PaymentLedger.shared.append(payment, at: ledgerURL)
+        report = await makeReport(state, source: source)
     }
 
     func showDemo() {
         guard !busy, !restoring else { return }
-        report = FleetReport(Envelope.demo().state)
+        report = FleetReport(Envelope.demo().state, localPayments: localPayments, isDemo: true)
         source = .demo
         defaults.set(true, forKey: "dms.prefersDemo")
         problem = nil
@@ -200,7 +264,7 @@ final class FleetStore: ObservableObject {
     func showSaved() async {
         guard !busy, !restoring, let saved else { return }
         busy = true
-        report = await Self.makeReport(saved.snapshot)
+        report = await makeReport(saved.snapshot.state, source: saved.source)
         source = saved.source
         defaults.set(false, forKey: "dms.prefersDemo")
         problem = nil

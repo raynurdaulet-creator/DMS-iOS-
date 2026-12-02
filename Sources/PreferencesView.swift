@@ -25,8 +25,8 @@ struct PreferencesView: View {
                 if store.source != .demo, let saved = store.saved {
                     LabeledContent("Снимок сохранён", value: saved.date.formatted(date: .abbreviated, time: .shortened))
                 }
-                if let saved = store.saved, store.source != .demo {
-                    NavigationLink("Все записи автопарка") { ImportRecordsView(snapshot: saved.snapshot) }
+                if store.saved != nil, store.source != .demo {
+                    NavigationLink("Все записи автопарка") { ImportRecordsView() }
                 }
                 Button { picker.isPresented = true } label: { Label("Импортировать ZIP или JSON", systemImage: "doc.badge.plus") }
                 if store.source != .demo {

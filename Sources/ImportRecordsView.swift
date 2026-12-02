@@ -29,7 +29,7 @@ private struct ExportIndex {
     let rentals: [String: String]
     let currency: String
 
-    init(_ snapshot: Envelope) {
+    init(_ snapshot: Envelope, addedPayments: [Transaction]) {
         let state = snapshot.state
         currency = state.settings.currency
         let carNames = Dictionary(uniqueKeysWithValues: state.cars.map { ($0.id, $0.name) })
@@ -49,7 +49,12 @@ private struct ExportIndex {
         var groups: [ExportSection: [ExportRow]] = [:]
         for section in ExportSection.allCases {
             let parent = section == .attachments ? document : stateFields
-            let rawRows = parent[section.rawValue] as? [[String: Any]] ?? []
+            var rawRows = parent[section.rawValue] as? [[String: Any]] ?? []
+            if section == .transactions, !addedPayments.isEmpty,
+               let bytes = try? JSONEncoder().encode(addedPayments),
+               let extra = (try? JSONSerialization.jsonObject(with: bytes)) as? [[String: Any]] {
+                rawRows.append(contentsOf: extra)
+            }
             groups[section] = rawRows.enumerated().map { ExportRow(id: $0.offset, fields: $0.element) }
         }
         rows = groups
@@ -80,7 +85,7 @@ private struct ExportIndex {
             case "date","start","end","plannedEnd","nextServiceDate","nextDate","completedDate": return FleetDay.display(text)
             case "type": return ["payment":"Оплата","expense":"Расход","charge":"Начисление","credit":"Скидка"][text] ?? text
             case "kind": return ["off":"Выходной","custom":"Особая сумма"][text] ?? text
-            case "method": return ["transfer":"Перевод","cash":"Наличные","card":"Карта","other":"Другое"][text] ?? text
+            case "method": return PaymentMethod(rawValue: text)?.title ?? text
             default: return text
             }
         }
@@ -119,10 +124,18 @@ private struct ExportIndex {
 }
 
 struct ImportRecordsView: View {
-    let snapshot: Envelope
+    @EnvironmentObject private var store: FleetStore
     var body: some View {
-        let index = ExportIndex(snapshot)
-        List {
+        if let saved = store.saved, store.source != .demo {
+            records(saved.snapshot)
+        } else {
+            ContentUnavailableView("Снимок автопарка отсутствует", systemImage: "doc")
+        }
+    }
+
+    private func records(_ snapshot: Envelope) -> some View {
+        let index = ExportIndex(snapshot, addedPayments: store.report.addedPayments)
+        return List {
             Section {
                 ForEach(ExportSection.allCases) { section in
                     let rows = index.rows[section] ?? []
@@ -134,6 +147,12 @@ struct ImportRecordsView: View {
                                 let summary = index.summary(row, in: section)
                                 NavigationLink {
                                     List {
+                                        if section == .rentals, let id = row.fields["id"] as? String,
+                                           let rental = store.report.state.rentals.first(where: { $0.id == id }) {
+                                            Section {
+                                                RentalPaymentRows(rental: rental)
+                                            }.listRowBackground(DMSColor.surface)
+                                        }
                                         ForEach(ExportIndex.fields.map(\.0).filter { row.fields[$0] != nil } +
                                                 row.fields.keys.filter { key in !ExportIndex.fields.contains { $0.0 == key } }.sorted(), id: \.self) { key in
                                             if let value = row.fields[key] {

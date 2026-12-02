@@ -68,7 +68,7 @@ struct VehicleView: View {
                             LabeledContent("Возврат по плану", value: FleetDay.display(end))
                         }
                         LabeledContent("Ставка в сутки", value: report.money(Decimal(rental.rate)))
-                        LabeledContent("Долг по аренде", value: report.money(report.debtByRental[rental.id] ?? 0))
+                        RentalPaymentRows(rental: rental)
                     }.listRowBackground(DMSColor.surface)
                 }
                 if let date = car.nextServiceDate, !date.isEmpty {
@@ -99,6 +99,138 @@ struct VehicleView: View {
             .dmsList().navigationTitle(car.name).navigationBarTitleDisplayMode(.inline)
         } else {
             ContentUnavailableView("Автомобиль отсутствует в этих данных", systemImage: "car.side")
+        }
+    }
+}
+
+private struct PaymentTarget: Identifiable {
+    let id = UUID()
+    let rental: Rental
+    let currency: String
+    let timezone: String?
+    let isDemo: Bool
+}
+
+@MainActor
+private final class PaymentPresentation: ObservableObject {
+    @Published var target: PaymentTarget?
+    @Published var confirmation: String?
+}
+
+struct RentalPaymentRows: View {
+    @EnvironmentObject private var store: FleetStore
+    @StateObject private var presentation = PaymentPresentation()
+    let rental: Rental
+
+    var body: some View {
+        let report = store.report
+        LabeledContent("Долг по аренде", value: report.money(report.debtByRental[rental.id] ?? 0))
+        Button {
+            let settings = report.state.settings
+            presentation.confirmation = nil
+            presentation.target = PaymentTarget(rental: rental, currency: settings.currency,
+                                                timezone: settings.timezone, isDemo: store.source == .demo)
+        } label: { Label("Внести оплату", systemImage: "plus.circle") }
+        .disabled(store.busy || store.restoring)
+        .sheet(item: $presentation.target) { target in
+            RentalPaymentForm(target: target) { amount in
+                presentation.confirmation = "Сохранена оплата на " + report.money(Decimal(amount))
+            }
+        }
+        if let confirmation = presentation.confirmation {
+            Label(confirmation, systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(DMSColor.green)
+        }
+    }
+}
+
+@MainActor
+private final class PaymentDraft: ObservableObject {
+    @Published var amountText = ""
+    @Published var day = Date.now
+    @Published var method = PaymentMethod.transfer
+    @Published var saving = false
+    @Published var errorMessage: String?
+}
+
+private struct RentalPaymentForm: View {
+    @EnvironmentObject private var store: FleetStore
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var draft = PaymentDraft()
+    let target: PaymentTarget
+    let onSaved: (Int) -> Void
+
+    var body: some View {
+        let report = store.report
+        let rental = target.rental
+        let balance = report.debtByRental[rental.id] ?? 0
+        let amount = RentalPayment.minorUnits(draft.amountText)
+        let calendar = FleetDay.calendar(in: target.timezone)
+        NavigationStack {
+            Form {
+                Section {
+                    if let car = report.carsByID[rental.carId] {
+                        LabeledContent("Автомобиль", value: car.name)
+                    }
+                    if let id = rental.renterId, let person = report.state.renters?.first(where: { $0.id == id }) {
+                        LabeledContent("Арендатор", value: person.name)
+                    }
+                    LabeledContent("Долг сейчас", value: report.money(balance))
+                }.listRowBackground(DMSColor.surface)
+                Section {
+                    HStack {
+                        TextField("Сумма", text: $draft.amountText).keyboardType(.decimalPad)
+                            .accessibilityLabel("Сумма оплаты")
+                        Text(target.currency).foregroundStyle(.secondary)
+                    }
+                    if !draft.amountText.isEmpty && amount == nil {
+                        Text(PaymentError.invalidAmount.localizedDescription).font(.footnote).foregroundStyle(DMSColor.amber)
+                    }
+                    DatePicker("Дата оплаты", selection: $draft.day, in: ...Date.now, displayedComponents: .date)
+                        .environment(\.calendar, calendar).environment(\.timeZone, calendar.timeZone)
+                    Picker("Способ оплаты", selection: $draft.method) {
+                        ForEach(PaymentMethod.allCases) { method in Text(method.title).tag(method) }
+                    }
+                }.listRowBackground(DMSColor.surface)
+                Section {
+                    if let amount {
+                        LabeledContent("Долг после оплаты", value: report.money(max(0, balance - Decimal(amount))))
+                    }
+                    if let errorMessage = draft.errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.circle").foregroundStyle(DMSColor.amber)
+                    }
+                } footer: {
+                    Text(target.isDemo ? "Пробная оплата сохранится в демоданных." : "Платёж сохранится на этом устройстве.")
+                }.listRowBackground(DMSColor.surface)
+            }
+            .disabled(draft.saving)
+            .scrollContentBackground(.hidden).background(DMSColor.screen)
+            .navigationTitle("Внести оплату").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }.disabled(draft.saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Сохранить") { if let amount { save(amount) } }
+                        .disabled(amount == nil || draft.saving || store.busy)
+                }
+            }
+        }.interactiveDismissDisabled(draft.saving)
+    }
+
+    private func save(_ amount: Int) {
+        guard !draft.saving else { return }
+        draft.saving = true
+        draft.errorMessage = nil
+        let payment = RentalPayment(id: target.id, rentalID: target.rental.id, carID: target.rental.carId,
+                                    currency: target.currency, isDemo: target.isDemo, amount: amount,
+                                    date: FleetDay.key(draft.day, zone: target.timezone), method: draft.method)
+        Task { @MainActor in
+            do {
+                try await store.recordPayment(payment)
+                onSaved(amount)
+                dismiss()
+            } catch { draft.errorMessage = error.localizedDescription }
+            draft.saving = false
         }
     }
 }
