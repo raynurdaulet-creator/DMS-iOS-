@@ -6,3 +6,5 @@ DerivedData/
 Config/Local.xcconfig
 autopark-*.json
 avtopark-source-and-data-*.zip
+Local/DMSLocalImport.bundle/*
+!Local/DMSLocalImport.bundle/Info.plist
