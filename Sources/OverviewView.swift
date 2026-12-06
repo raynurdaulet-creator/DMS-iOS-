@@ -36,7 +36,6 @@ struct OverviewDashboard: View {
     @StateObject private var handover = HandoverPresentation()
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var dialSize: CGFloat = 102
     let report: FleetReport
     @Binding var layout: OverviewLayout
     let openGarage: () -> Void
@@ -45,9 +44,12 @@ struct OverviewDashboard: View {
     private var financeInk: Color { scheme == .dark ? Color(red: 0.77, green: 0.98, blue: 0.88) : Color(red: 0.05, green: 0.24, blue: 0.20) }
     private var financeColor: Color { scheme == .dark ? Color(red: 0.42, green: 0.87, blue: 0.68) : Color(red: 0.03, green: 0.42, blue: 0.30) }
     private var financePaper: Color { scheme == .dark ? Color(red: 0.06, green: 0.17, blue: 0.14) : Color(red: 0.85, green: 0.95, blue: 0.89) }
-    private let lavender = Color(red: 0.77, green: 0.73, blue: 1)
-    private let sky = Color(red: 0.53, green: 0.83, blue: 0.97)
-    private let parkedColor = Color(red: 0.67, green: 0.69, blue: 0.77)
+    private var fleetAccent: Color {
+        scheme == .dark ? Color(red: 0.55, green: 0.85, blue: 0.80) : Color(red: 0.09, green: 0.36, blue: 0.33)
+    }
+    private var fleetPaper: Color {
+        scheme == .dark ? Color(red: 0.09, green: 0.16, blue: 0.16) : Color(red: 0.87, green: 0.93, blue: 0.91)
+    }
     private var todayText: String { FleetDay.display(report.today) }
 
     var body: some View {
@@ -61,30 +63,47 @@ struct OverviewDashboard: View {
                 if !report.payments.isEmpty { recentPayments }
                 garageSection
             } else {
-                handoverButtons
-                fleetHero
-                serviceSection
-                garageSection
-                paymentsShortcut
+                let counts = Dictionary(grouping: report.garageCars, by: report.status(of:)).mapValues(\.count)
+                let rented = counts[.rented, default: 0]
+                let free = counts[.available, default: 0]
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(spacing: 10) {
+                        fleetHero(rented: rented, free: free, parked: counts[.unavailable, default: 0])
+                        handoverButtons(primaryMode: free > 0 ? .issue : (rented > 0 ? .receive : nil))
+                    }
+                    garageSection
+                    serviceSection
+                    paymentsShortcut
+                }
+                .tint(fleetAccent)
+                .sheet(item: $handover.mode) { HandoverForm(mode: $0) }
             }
         }
     }
 
-    private var handoverButtons: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            handoverButton(.receive, icon: "arrow.down.left")
-            handoverButton(.issue, icon: "arrow.up.right")
+    private func handoverButtons(primaryMode: HandoverMode?) -> some View {
+        let buttons = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return buttons {
+            handoverButton(.receive, icon: "arrow.down.left", primary: primaryMode == .receive)
+            handoverButton(.issue, icon: "arrow.up.right", primary: primaryMode == .issue)
         }
-        .sheet(item: $handover.mode) { HandoverForm(mode: $0) }
     }
 
-    private func handoverButton(_ mode: HandoverMode, icon: String) -> some View {
-        Button { handover.mode = mode } label: {
-            Label(mode.rawValue, systemImage: icon)
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+    private func handoverButton(_ mode: HandoverMode, icon: String, primary: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button { handover.mode = mode } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).accessibilityHidden(true)
+                Text(mode.rawValue)
+            }
+            .font(.headline)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(primary ? (scheme == .dark ? Color.black : .white) : fleetAccent)
+            .background(primary ? fleetAccent : DMSColor.surface, in: shape)
+            .overlay { shape.strokeBorder(fleetAccent.opacity(primary ? 0 : 0.30), lineWidth: 1) }
+            .contentShape(shape)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.plain)
         .accessibilityLabel(mode.title)
     }
 
@@ -182,63 +201,75 @@ struct OverviewDashboard: View {
         }
     }
 
-    private var fleetHero: some View {
-        let count = report.garageCars.count
-        let rented = report.garageCars.filter { report.status(of: $0) == .rented }.count
-        let free = report.garageCars.filter { report.status(of: $0) == .available }.count
-        let parked = count - rented - free
-        return VStack(alignment: .leading, spacing: 15) {
-            HStack(alignment: .firstTextBaseline) {
-                Label("Занятость парка", systemImage: "car.side.fill").font(.headline)
-                Spacer()
-                Text(todayText).font(.caption).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.trailing)
+    private func fleetHero(rented: Int, free: Int, parked: Int) -> some View {
+        let count = rented + free + parked
+        let fraction = count == 0 ? 0 : Double(rented) / Double(count)
+        let percentage = count == 0 ? "—" : fraction.formatted(.percent.precision(.fractionLength(0)))
+        let metrics = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        return VStack(alignment: .leading, spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text("Занятость парка").font(.headline)
+                    Spacer(minLength: 12)
+                    fleetDate
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Занятость парка").font(.headline)
+                    fleetDate
+                }
             }
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 16) { dial(rented, total: count); legend(rented, free, parked) }
-            } else {
-                HStack(spacing: 20) { dial(rented, total: count); legend(rented, free, parked) }
+            HStack(spacing: 18) {
+                Text(percentage)
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .monospacedDigit().fixedSize(horizontal: true, vertical: false)
+                if !typeSize.isAccessibilitySize {
+                    occupancyMeter(fraction).frame(maxWidth: .infinity).frame(height: 9)
+                }
+            }
+            .foregroundStyle(fleetAccent)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Доля машин в аренде")
+            .accessibilityValue(count == 0 ? "Гараж пуст" : percentage)
+            Rectangle().fill(fleetAccent.opacity(0.20)).frame(height: 1)
+            metrics {
+                fleetMetric("В аренде", rented)
+                fleetMetric("Свободны", free)
+                fleetMetric("Недоступны", parked)
             }
         }
-        .padding(20).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [Color(red: 0.12, green: 0.14, blue: 0.23),
-                                            Color(red: 0.18, green: 0.20, blue: 0.34)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(fleetPaper, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    private func dial(_ rented: Int, total: Int) -> some View {
-        let fraction = total == 0 ? 0.0 : Double(rented) / Double(total)
-        return ZStack {
-            Circle().stroke(.white.opacity(0.13), lineWidth: 9)
-            Circle().trim(from: 0, to: CGFloat(fraction))
-                .stroke(lavender, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                .rotationEffect(.degrees(-90)).opacity(rented == 0 ? 0 : 1)
-            VStack(spacing: 1) {
-                Text(total == 0 ? "—" : fraction.formatted(.percent.precision(.fractionLength(0))))
-                    .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
-                    .minimumScaleFactor(0.65).lineLimit(1)
-                Text("в аренде").font(.caption2).foregroundStyle(.white.opacity(0.82))
-            }.padding(8)
-        }.frame(width: dialSize, height: dialSize)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("В аренде \(rented) из \(total)")
+    private var fleetDate: some View {
+        Text(todayText).font(.caption).foregroundStyle(.secondary)
     }
 
-    private func legend(_ rented: Int, _ free: Int, _ parked: Int) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            legendRow("В аренде", rented, lavender)
-            legendRow("Свободны", free, sky)
-            legendRow("Недоступны", parked, parkedColor)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+    private func occupancyMeter(_ fraction: Double) -> some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                fleetAccent.opacity(0.15)
+                fleetAccent.frame(width: geometry.size.width * fraction)
+            }
+            .mask {
+                HStack(spacing: 3) {
+                    ForEach(0..<12, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    }
+                }
+            }
+        }.accessibilityHidden(true)
     }
 
-    private func legendRow(_ title: String, _ count: Int, _ color: Color) -> some View {
-        HStack(spacing: 7) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(title).font(.subheadline)
-            Spacer(minLength: 4)
-            Text(count.formatted()).font(.headline).monospacedDigit()
-        }.accessibilityElement(children: .combine)
+    private func fleetMetric(_ label: String, _ value: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value.formatted()).font(.system(.title3, design: .rounded, weight: .semibold)).monospacedDigit()
+            Text(label).font(.footnote).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label).accessibilityValue(value.formatted())
     }
 
     private var serviceSection: some View {
@@ -246,9 +277,8 @@ struct OverviewDashboard: View {
             HStack {
                 Text("Ближайшее ТО").font(.title3.bold())
                 Spacer()
-                if report.serviceDue.count > 2 {
-                    NavigationLink("Все ТО") { ServiceView() }.font(.subheadline.weight(.medium))
-                }
+                NavigationLink("Все ТО") { ServiceView() }.font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
             }
             VStack(alignment: .leading, spacing: 0) {
                 if report.serviceDue.isEmpty {
@@ -260,7 +290,10 @@ struct OverviewDashboard: View {
                         NavigationLink { VehicleView(carID: car.id) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "wrench.and.screwdriver.fill")
-                                    .foregroundStyle(DMSColor.accent).accessibilityHidden(true)
+                                    .foregroundStyle(fleetAccent)
+                                    .frame(width: 34, height: 34)
+                                    .background(fleetPaper, in: RoundedRectangle(cornerRadius: 10))
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(car.name).font(.subheadline.weight(.semibold))
                                     Text(car.serviceSchedule).font(.caption).foregroundStyle(.secondary)
@@ -286,7 +319,8 @@ struct OverviewDashboard: View {
                     .font(.subheadline.weight(.medium)).frame(minHeight: 44)
             }
             if !report.garageCars.isEmpty {
-                GarageGrid(cars: Array(report.garageCars.prefix(4)), report: report)
+                GarageGrid(cars: Array(report.garageCars.prefix(4)), report: report,
+                           fleetAccent: layout == .fleet ? fleetAccent : nil)
             } else {
                 Text("В гараже пока нет машин.").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -296,12 +330,13 @@ struct OverviewDashboard: View {
     private var paymentsShortcut: some View {
         Button(action: openPayments) {
             HStack {
-                Label("Таблица оплат", systemImage: "calendar")
+                Image(systemName: "calendar").foregroundStyle(fleetAccent).accessibilityHidden(true)
+                Text("Таблица оплат")
                 Spacer()
                 chevron
             }.font(.headline).padding(16).frame(maxWidth: .infinity)
                 .background(DMSColor.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }.foregroundStyle(DMSColor.accent)
+        }.buttonStyle(.plain)
     }
 
     private var chevron: some View {

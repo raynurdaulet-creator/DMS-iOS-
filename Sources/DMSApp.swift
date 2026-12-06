@@ -125,6 +125,7 @@ private extension CarStatus {
 struct GarageGrid: View {
     let cars: [Car]
     let report: FleetReport
+    var fleetAccent: Color? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var widthClass
 
@@ -138,7 +139,7 @@ struct GarageGrid: View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
             ForEach(cars) { car in
                 NavigationLink(value: car.id) {
-                    GarageCard(car: car, status: report.status(of: car))
+                    GarageCard(car: car, status: report.status(of: car), fleetAccent: fleetAccent)
                 }
                 .buttonStyle(.plain)
             }
@@ -165,12 +166,13 @@ struct GarageModelPhoto: View {
 private struct GarageCard: View {
     let car: Car
     let status: CarStatus
+    let fleetAccent: Color?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Color(uiColor: .tertiarySystemFill)
-                .aspectRatio(1.14, contentMode: .fit)
+                .aspectRatio(fleetAccent == nil ? 1.14 : 1.65, contentMode: .fit)
                 .overlay {
                     if let model = GarageModel(modelName: car.name) {
                         GarageModelPhoto(model: model)
@@ -187,7 +189,8 @@ private struct GarageCard: View {
                 Text(car.name).font(.headline).lineLimit(2)
                 Text(car.plate).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
                 HStack(spacing: 6) {
-                    Circle().fill(status.indicatorColor).frame(width: 8, height: 8)
+                    Circle().fill(status == .rented ? fleetAccent ?? status.indicatorColor : status.indicatorColor)
+                        .frame(width: 7, height: 7)
                     Text(status.rawValue).font(.subheadline)
                 }.padding(.top, 3)
             }
