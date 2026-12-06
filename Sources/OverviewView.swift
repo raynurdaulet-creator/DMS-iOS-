@@ -163,9 +163,9 @@ struct OverviewDashboard: View {
     }
 
     private var fleetHero: some View {
-        let count = report.state.cars.count
-        let rented = report.activeByCar.count
-        let free = report.state.cars.filter { report.status(of: $0) == .available }.count
+        let count = report.garageCars.count
+        let rented = report.garageCars.filter { report.status(of: $0) == .rented }.count
+        let free = report.garageCars.filter { report.status(of: $0) == .available }.count
         let parked = count - rented - free
         return VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .firstTextBaseline) {
@@ -262,11 +262,11 @@ struct OverviewDashboard: View {
             HStack {
                 Text("Гараж").font(.title3.bold())
                 Spacer()
-                Button(report.state.cars.isEmpty ? "Открыть гараж" : "Все машины", action: openGarage)
+                Button(report.garageCars.isEmpty ? "Открыть гараж" : "Все машины", action: openGarage)
                     .font(.subheadline.weight(.medium)).frame(minHeight: 44)
             }
-            if !report.state.cars.isEmpty {
-                GarageGrid(cars: Array(report.state.cars.prefix(4)), report: report)
+            if !report.garageCars.isEmpty {
+                GarageGrid(cars: Array(report.garageCars.prefix(4)), report: report)
             } else {
                 Text("В гараже пока нет машин.").font(.subheadline).foregroundStyle(.secondary)
             }

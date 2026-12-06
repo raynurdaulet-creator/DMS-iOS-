@@ -66,6 +66,38 @@ enum VehicleChecks {
         await restored.importFile(file)
         precondition(restored.report.state.cars.count == 3 && restored.report.carsByID[samePlate.id] != nil)
         precondition(restored.report.addedCars.map(\.id) == [extra.id.uuidString.lowercased()])
+        let deviceKey = GarageArchiveKey(restored.report.addedCars[0], demo: false)
+        try await restored.setArchived(true, key: deviceKey)
+        try await restored.setArchived(true, key: deviceKey)
+        precondition(restored.report.archivedCars.map(\.id) == [deviceKey.carID])
+        precondition(!restored.report.garageCars.contains { $0.id == deviceKey.carID })
+        await restored.importFile(file)
+        let afterArchive = makeStore()
+        await afterArchive.restore()
+        precondition(afterArchive.report.archivedCars.map(\.id) == [deviceKey.carID])
+        try await afterArchive.setArchived(false, key: deviceKey)
+        precondition(afterArchive.report.garageCars.count == 3 && afterArchive.report.archivedCars.isEmpty)
+
+        let example = Envelope.demo()
+        try JSONEncoder().encode(example).write(to: file)
+        await afterArchive.importFile(file)
+        let before = afterArchive.report
+        let rented = before.state.cars.first { before.status(of: $0) == .rented }!
+        let importedKey = GarageArchiveKey(rented, demo: false)
+        try await afterArchive.setArchived(true, key: importedKey)
+        let after = afterArchive.report
+        precondition(after.archivedCars.map(\.id) == [rented.id] && after.garageCars.count == before.garageCars.count - 1)
+        precondition(after.totalDebt == before.totalDebt && after.receipts == before.receipts && after.payments.map(\.id) == before.payments.map(\.id))
+        precondition(after.activeByCar[rented.id]?.id == before.activeByCar[rented.id]?.id && after.services.map(\.id) == before.services.map(\.id))
+        precondition(PaymentMonth(report: after, month: .now).rows.map(\.id) == PaymentMonth(report: before, month: .now).rows.map(\.id))
+        afterArchive.showDemo()
+        precondition(afterArchive.report.archivedCars.isEmpty)
+        do { try await afterArchive.setArchived(false, key: importedKey); preconditionFailure("Wrong fleet") }
+        catch GarageError.changedVehicle {}
+        await afterArchive.showSaved()
+        precondition(afterArchive.report.archivedCars.map(\.id) == [rented.id])
+        try await afterArchive.setArchived(false, key: importedKey)
+        precondition(afterArchive.report.garageCars.map(\.id) == before.garageCars.map(\.id))
         print("Vehicles passed: fresh garage, validation, retries, deduplication, report, calendar, demo isolation, restart and reimport.")
     }
 }

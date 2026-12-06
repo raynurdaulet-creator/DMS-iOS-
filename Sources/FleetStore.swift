@@ -174,6 +174,18 @@ private actor LocalGarage {
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
     }
 
+    func readArchive(at url: URL) throws -> Set<GarageArchiveKey> {
+        do { return try JSONDecoder().decode(Set<GarageArchiveKey>.self, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
+    func setArchived(_ archived: Bool, key: GarageArchiveKey, at url: URL) throws -> Set<GarageArchiveKey> {
+        var keys = try readArchive(at: url)
+        if archived { keys.insert(key) } else { keys.remove(key) }
+        try FleetIO.persist(keys, at: url)
+        return keys
+    }
+
     func add(_ car: Car, imported: [Car], at url: URL) throws -> [Car] {
         var cars = try read(at: url)
         guard !imported.contains(where: { $0.id == car.id || $0.plateKey == car.plateKey })
@@ -200,6 +212,8 @@ final class FleetStore: ObservableObject {
 
     private let cacheURL: URL
     private var deviceCars: [Car] = []
+    private var archive: Set<GarageArchiveKey> = []
+    private var archiveURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("garage-archive.json") }
     private var carsURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("cars.json") }
     private var ledgerURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("payments.json") }
     private var editsURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("days.json") }
@@ -225,6 +239,8 @@ final class FleetStore: ObservableObject {
         restoreStarted = true
         defer { restoring = false }
         let url = cacheURL
+        do { archive = try await LocalGarage.shared.readArchive(at: archiveURL) }
+        catch { problem = "Не удалось открыть архив гаража." }
         do { deviceCars = try await LocalGarage.shared.read(at: carsURL) }
         catch { problem = "Не удалось открыть автомобили, добавленные на этом устройстве." }
         do {
@@ -234,7 +250,7 @@ final class FleetStore: ObservableObject {
         }
         do { dayEdits = try await PaymentLedger.shared.readEdits(at: editsURL) }
         catch { problem = "Не удалось прочитать сохранённые условия по дням." }
-        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true)
+        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true, archive: archive)
         do {
             let cached = try await Task.detached(priority: .userInitiated) { () throws -> SavedFleet? in
                 guard FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -297,9 +313,9 @@ final class FleetStore: ObservableObject {
     }
 
     private func makeReport(_ state: FleetState, source: FleetSource) async -> FleetReport {
-        let entries = localPayments, edits = dayEdits, cars = deviceCars
+        let entries = localPayments, edits = dayEdits, cars = deviceCars, archive = self.archive
         return await Task.detached(priority: .userInitiated) {
-            FleetReport(state, localPayments: entries, dayEdits: edits, deviceCars: cars, isDemo: source == .demo)
+            FleetReport(state, localPayments: entries, dayEdits: edits, deviceCars: cars, isDemo: source == .demo, archive: archive)
         }.value
     }
 
@@ -314,6 +330,17 @@ final class FleetStore: ObservableObject {
         report = await makeReport(workingFleet.snapshot.state, source: workingFleet.source)
         source = workingFleet.source
         defaults.set(false, forKey: "dms.prefersDemo")
+    }
+
+    func setArchived(_ archived: Bool, key: GarageArchiveKey) async throws {
+        guard !busy, !restoring else { throw PaymentError.busy }
+        guard let car = report.carsByID[key.carID], key == GarageArchiveKey(car, demo: source == .demo),
+              let state = source == .demo ? Envelope.demo().state : saved?.snapshot.state
+        else { throw GarageError.changedVehicle }
+        busy = true
+        defer { busy = false }
+        archive = try await LocalGarage.shared.setArchived(archived, key: key, at: archiveURL)
+        report = await makeReport(state, source: source)
     }
 
     func recordPayment(_ payment: RentalPayment, quick: Bool = false) async throws {
@@ -376,7 +403,7 @@ final class FleetStore: ObservableObject {
 
     func showDemo() {
         guard !busy, !restoring else { return }
-        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true)
+        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true, archive: archive)
         source = .demo
         defaults.set(true, forKey: "dms.prefersDemo")
         problem = nil

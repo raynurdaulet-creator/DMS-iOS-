@@ -33,14 +33,27 @@ enum GaragePhoto: String {
     }
 }
 
+struct GarageArchiveKey: Codable, Hashable {
+    let carID: String
+    let plate: String
+    let demo: Bool
+
+    init(_ car: Car, demo: Bool) {
+        carID = car.id
+        plate = car.plateKey
+        self.demo = demo
+    }
+}
+
 enum GarageError: LocalizedError {
-    case missingName, invalidPlate, invalidOdometer, duplicatePlate
+    case missingName, invalidPlate, invalidOdometer, duplicatePlate, changedVehicle
 
     var errorDescription: String? {
         switch self {
         case .missingName: return "Введите марку и модель автомобиля."
         case .invalidPlate: return "Введите госномер автомобиля."
         case .invalidOdometer: return "Пробег должен быть целым числом от 0 до 10 000 000 км."
+        case .changedVehicle: return "Автопарк изменился. Откройте карточку машины ещё раз."
         case .duplicatePlate: return "Автомобиль с таким госномером уже есть в гараже."
         }
     }
@@ -274,6 +287,8 @@ struct FleetReport {
     let activeByCar: [String: Rental]
     let payments: [Transaction]
     let appliedDayEdits: [LocalDayEdit]
+    let garageCars: [Car]
+    let archivedCars: [Car]
     let addedCars: [Car]
     let addedPayments: [Transaction]
     let services: [Service]
@@ -283,7 +298,7 @@ struct FleetReport {
     let monthReceipts: Decimal
     let serviceDue: [Car]
 
-    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], deviceCars: [Car] = [], isDemo: Bool = false) {
+    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], deviceCars: [Car] = [], isDemo: Bool = false, archive: Set<GarageArchiveKey> = []) {
         let rentals = Dictionary(imported.rentals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var knownIDs = Set(imported.transactions.map(\.id))
         let additions = localPayments.compactMap { payment -> Transaction? in
@@ -303,6 +318,9 @@ struct FleetReport {
             return true
         }
         state.cars.append(contentsOf: addedCars)
+        archivedCars = state.cars.filter { archive.contains(GarageArchiveKey($0, demo: isDemo)) }
+        let archivedIDs = Set(archivedCars.map(\.id))
+        garageCars = state.cars.filter { !archivedIDs.contains($0.id) }
         appliedDayEdits = dayEdits.filter { edit in
             guard let rental = rentals[edit.rentalID] else { return false }
             return edit.currency == imported.settings.currency && edit.isDemo == isDemo

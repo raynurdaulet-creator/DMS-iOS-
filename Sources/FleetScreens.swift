@@ -5,6 +5,7 @@ private final class GarageSearch: ObservableObject {
     @Published var query = ""
     @Published var status: CarStatus?
     @Published var adding = false
+    @Published var showingArchive = false
 }
 
 struct GarageView: View {
@@ -14,16 +15,16 @@ struct GarageView: View {
     var body: some View {
         let report = store.report
         let term = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cars = report.state.cars.filter { car in
+        let cars = report.garageCars.filter { car in
             (search.status == nil || report.status(of: car) == search.status) &&
             (term.isEmpty || car.name.localizedCaseInsensitiveContains(term) || car.plate.localizedCaseInsensitiveContains(term))
         }
         ScrollView {
-            if report.state.cars.isEmpty {
+            if report.garageCars.isEmpty {
                 ContentUnavailableView {
                     Label("В гараже пока пусто", systemImage: "car.side")
                 } description: {
-                    Text("Добавьте первую машину, чтобы вести учёт.")
+                    Text(report.archivedCars.isEmpty ? "Добавьте первую машину, чтобы вести учёт." : "Машину можно вернуть из архива.")
                 } actions: {
                     Button("Добавить машину") { search.adding = true }
                 }
@@ -72,12 +73,60 @@ struct GarageView: View {
                 search.status = nil
             }
         }
+        .sheet(isPresented: $search.showingArchive) { GarageArchiveView() }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Архив") { search.showingArchive = true }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { search.adding = true } label: {
                     Label("Добавить машину", systemImage: "plus")
                 }.disabled(store.restoring || store.busy)
             }
+        }
+    }
+}
+
+@MainActor
+private final class GarageArchiveAction: ObservableObject {
+    @Published var selected: GarageArchiveKey?
+    @Published var failure: String?
+}
+
+private struct GarageArchiveView: View {
+    @EnvironmentObject private var store: FleetStore
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var action = GarageArchiveAction()
+
+    var body: some View {
+        NavigationStack {
+            List(store.report.archivedCars) { car in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(car.name).font(.headline)
+                    Text(car.plate).font(.subheadline).foregroundStyle(.secondary)
+                    Button("Вернуть в гараж") {
+                        let key = GarageArchiveKey(car, demo: store.source == .demo)
+                        Task {
+                            do { try await store.setArchived(false, key: key) }
+                            catch { action.failure = error.localizedDescription }
+                        }
+                    }
+                    .buttonStyle(.borderless).disabled(store.busy)
+                    .accessibilityLabel("Вернуть в гараж: " + car.name + ", " + car.plate)
+                }
+            }
+            .dmsList().navigationTitle("Архив")
+            .overlay {
+                if store.report.archivedCars.isEmpty {
+                    ContentUnavailableView("Архив пуст", systemImage: "archivebox")
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } }
+            }
+            .alert("Не удалось вернуть машину", isPresented: Binding(get: { action.failure != nil }, set: { if !$0 { action.failure = nil } })) {
+                Button("Закрыть", role: .cancel) {}
+            } message: { Text(action.failure ?? "") }
         }
     }
 }
@@ -159,6 +208,8 @@ private struct AddVehicleForm: View {
 
 struct VehicleView: View {
     @EnvironmentObject private var store: FleetStore
+    @Environment(\.dismiss) private var dismiss
+
     let carID: String
 
     var body: some View {
@@ -209,9 +260,47 @@ struct VehicleView: View {
                 }
             }
             .dmsList().navigationTitle(car.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !report.archivedCars.contains(where: { $0.id == carID }) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        VehicleArchiveButton(car: car, rented: report.activeByCar[carID] != nil) { dismiss() }
+                    }
+                }
+            }
         } else {
             ContentUnavailableView("Автомобиль отсутствует в этих данных", systemImage: "car.side")
         }
+    }
+}
+
+private struct VehicleArchiveButton: View {
+    @EnvironmentObject private var store: FleetStore
+    @StateObject private var action = GarageArchiveAction()
+    let car: Car
+    let rented: Bool
+    let onArchived: () -> Void
+
+    var body: some View {
+        Button("Убрать") { action.selected = GarageArchiveKey(car, demo: store.source == .demo) }
+            .disabled(store.busy)
+            .alert("Убрать \(car.name) из гаража?", isPresented: Binding(get: { action.selected != nil }, set: { if !$0 { action.selected = nil } }), presenting: action.selected) { key in
+                Button("Убрать из гаража", role: .destructive) {
+                    Task {
+                        do {
+                            try await store.setArchived(true, key: key)
+                            onArchived()
+                        } catch { action.failure = error.localizedDescription }
+                    }
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: { _ in
+                Text(rented
+                     ? "Аренда и начисления продолжатся. Машину можно вернуть из архива на этом устройстве."
+                     : "Оплаты и история ТО сохранятся. Машину можно вернуть из архива на этом устройстве.")
+            }
+            .alert("Не удалось убрать машину", isPresented: Binding(get: { action.failure != nil }, set: { if !$0 { action.failure = nil } })) {
+                Button("Закрыть", role: .cancel) {}
+            } message: { Text(action.failure ?? "") }
     }
 }
 
