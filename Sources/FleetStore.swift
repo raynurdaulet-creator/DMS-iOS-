@@ -212,6 +212,18 @@ final class FleetStore: ObservableObject {
 
     private let cacheURL: URL
     private var deviceCars: [Car] = []
+    private var renterProfiles: [RenterProfile] = []
+    private var rentersURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("renters") }
+
+    func localRenter(id: String) -> RenterProfile? {
+        guard source != .demo, let uuid = UUID(uuidString: id) else { return nil }
+        return renterProfiles.first { $0.id == uuid }
+    }
+
+    func documentURL(for profile: RenterProfile, kind: RenterDocumentKind) -> URL? {
+        profile.document(kind, in: rentersURL.appendingPathComponent(profile.id.uuidString.lowercased()))
+    }
+
     private var archive: Set<GarageArchiveKey> = []
     private var archiveURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("garage-archive.json") }
     private var carsURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("cars.json") }
@@ -241,6 +253,8 @@ final class FleetStore: ObservableObject {
         let url = cacheURL
         do { archive = try await LocalGarage.shared.readArchive(at: archiveURL) }
         catch { problem = "Не удалось открыть архив гаража." }
+        do { renterProfiles = try await LocalRenterFiles.shared.read(at: rentersURL) }
+        catch { problem = "Не удалось открыть карточки арендаторов на этом устройстве." }
         do { deviceCars = try await LocalGarage.shared.read(at: carsURL) }
         catch { problem = "Не удалось открыть автомобили, добавленные на этом устройстве." }
         do {
@@ -265,7 +279,7 @@ final class FleetStore: ObservableObject {
             } else if let initialDocument {
                 let snapshot = try await Task.detached(priority: .userInitiated) { try FleetIO.loadFile(initialDocument) }.value
                 try await accept(snapshot, source: .file)
-            } else if !deviceCars.isEmpty {
+            } else if !deviceCars.isEmpty || !renterProfiles.isEmpty {
                 let local = SavedFleet.localGarage()
                 saved = local
                 if !defaults.bool(forKey: "dms.prefersDemo") {
@@ -314,9 +328,29 @@ final class FleetStore: ObservableObject {
 
     private func makeReport(_ state: FleetState, source: FleetSource) async -> FleetReport {
         let entries = localPayments, edits = dayEdits, cars = deviceCars, archive = self.archive
+        let renters = source == .demo ? [] : renterProfiles.map(\.renter)
         return await Task.detached(priority: .userInitiated) {
-            FleetReport(state, localPayments: entries, dayEdits: edits, deviceCars: cars, isDemo: source == .demo, archive: archive)
+            var state = state
+            if !renters.isEmpty {
+                let imported = state.renters ?? []
+                let ids = Set(imported.map(\.id))
+                state.renters = imported + renters.filter { !ids.contains($0.id) }
+            }
+            return FleetReport(state, localPayments: entries, dayEdits: edits, deviceCars: cars, isDemo: source == .demo, archive: archive)
         }.value
+    }
+
+    func addRenter(_ draft: NewRenter) async throws {
+        guard !busy, !restoring else { throw PaymentError.busy }
+        let profile = try draft.profile()
+        let workingFleet = saved ?? SavedFleet.localGarage()
+        busy = true
+        defer { busy = false }
+        renterProfiles = try await LocalRenterFiles.shared.add(draft, profile: profile, at: rentersURL)
+        saved = workingFleet
+        report = await makeReport(workingFleet.snapshot.state, source: workingFleet.source)
+        source = workingFleet.source
+        defaults.set(false, forKey: "dms.prefersDemo")
     }
 
     func addVehicle(_ input: NewVehicle) async throws {

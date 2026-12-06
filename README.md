@@ -12,7 +12,9 @@ DMS — приложение для учёта автопарка на iPhone и
 
 Откройте **Ещё → Импорт и сервер → Импортировать ZIP или JSON** и выберите ZIP-экспорт сайта либо файл `autopark-…json`. DMS извлекает снимок из папки `data` и сверяет его с манифестом, если он есть. В разделе **Ещё → Записи автопарка** доступны автомобили, аренды, финансовые операции, обслуживание, условия по дням, напоминания и сведения о вложениях. Снимок сохраняется целиком и открывается офлайн после перезапуска.
 
-Во вкладке **Арендаторы** откройте карточку человека или найдите его по имени и телефону. Техобслуживание доступно в **Ещё → Техобслуживание**, выбор темы — в **Ещё → Настройки**.
+Во вкладке **Арендаторы** откройте карточку человека или найдите его по имени и телефону. Нажмите **+**, чтобы создать карточку. Обязательно ФИО. Можно указать ИИН, телефон, адрес, телефон близкого человека и примечание. Для удостоверения и прав выберите по одному фото или PDF до 25 МБ. Карточка и документы хранятся локально и открываются после перезапуска и повторного импорта.
+
+Техобслуживание доступно в **Ещё → Техобслуживание**, выбор темы — в **Ещё → Настройки**.
 
 В разделе **Ещё → Импорт и сервер** можно указать HTTPS-адрес совместимого сервера и загрузить снимок через `GET /api/state`. Для экземпляра сайта с авторизацией ChatGPT Sites доступен импорт JSON. В этой версии операции с сервером доступны для чтения.
 
@@ -53,12 +55,14 @@ DMS — приложение для учёта автопарка на iPhone и
 ```sh
 xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Tests/ModelChecks.swift -o /tmp/dms-model-checks
 /tmp/dms-model-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Tests/ImportChecks.swift -o /tmp/dms-import-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/ImportChecks.swift -o /tmp/dms-import-checks
 /tmp/dms-import-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Tests/PaymentChecks.swift -o /tmp/dms-payment-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/PaymentChecks.swift -o /tmp/dms-payment-checks
 /tmp/dms-payment-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Tests/CalendarChecks.swift -o /tmp/dms-calendar-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/CalendarChecks.swift -o /tmp/dms-calendar-checks
 /tmp/dms-calendar-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Tests/VehicleChecks.swift -o /tmp/dms-vehicle-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/VehicleChecks.swift -o /tmp/dms-vehicle-checks
 /tmp/dms-vehicle-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/RenterChecks.swift -o /tmp/dms-renter-checks
+/tmp/dms-renter-checks
 ```

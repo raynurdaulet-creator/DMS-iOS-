@@ -41,7 +41,7 @@ private struct ExportIndex {
         let state = snapshot.state
         currency = state.settings.currency
         let carNames = Dictionary(uniqueKeysWithValues: (state.cars + addedCars).map { ($0.id, $0.name) })
-        let renterNames = Dictionary(uniqueKeysWithValues: (state.renters ?? []).map { ($0.id, $0.name) })
+        let renterNames = Dictionary(uniqueKeysWithValues: (report.state.renters ?? []).map { ($0.id, $0.name) })
         cars = carNames
         renters = renterNames
         rentals = Dictionary(uniqueKeysWithValues: state.rentals.map { item in
@@ -153,6 +153,7 @@ private struct ExportIndex {
 @MainActor
 private final class RenterSearch: ObservableObject {
     @Published var text = ""
+    @Published var adding = false
 }
 
 struct RentersView: View {
@@ -188,13 +189,26 @@ struct RentersView: View {
             }
         }
         .navigationTitle("Арендаторы")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { search.adding = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Добавить арендатора")
+            }
+        }
+        .sheet(isPresented: $search.adding) {
+            RenterForm { search.text = "" }
+        }
         .searchable(text: $search.text, prompt: "Имя или телефон")
         .navigationDestination(for: String.self) { id in
-            let index = ExportIndex(store, sections: [.renters])
-            if let row = index.rows[.renters]?.first(where: { $0.fields["id"] as? String == id }) {
-                ExportRecordDetail(index: index, section: .renters, row: row)
+            if let profile = store.localRenter(id: id) {
+                LocalRenterDetail(profile: profile)
             } else {
-                ContentUnavailableView("Арендатор не найден", systemImage: "person")
+                let index = ExportIndex(store, sections: [.renters])
+                if let row = index.rows[.renters]?.first(where: { $0.fields["id"] as? String == id }) {
+                    ExportRecordDetail(index: index, section: .renters, row: row)
+                } else {
+                    ContentUnavailableView("Арендатор не найден", systemImage: "person")
+                }
             }
         }
     }
