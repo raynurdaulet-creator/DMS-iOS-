@@ -69,15 +69,11 @@ struct NewRenter {
 
     func profile() throws -> RenterProfile {
         func clean(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
-        func validPhone(_ value: String) -> Bool {
-            value.isEmpty || ((7...15).contains(value.filter(\.isNumber).count)
-                && value.allSatisfy { ($0.isASCII && $0.isNumber) || "+()-".contains($0) || $0.isWhitespace })
-        }
         let name = clean(name), iin = clean(iin), phone = clean(phone), relative = clean(relativePhone)
         guard !name.isEmpty else { throw RenterError.name }
         guard iin.isEmpty || (iin.count == 12 && iin.allSatisfy { $0.isASCII && $0.isNumber }) else { throw RenterError.iin }
-        guard validPhone(phone) else { throw RenterError.phone }
-        guard validPhone(relative) else { throw RenterError.relativePhone }
+        guard validContactPhone(phone) else { throw RenterError.phone }
+        guard validContactPhone(relative) else { throw RenterError.relativePhone }
         return RenterProfile(id: id, name: name, iin: iin, phone: phone, address: clean(address),
                              relativePhone: relative, notes: clean(notes), documents: uploads.mapValues(\.fileExtension))
     }

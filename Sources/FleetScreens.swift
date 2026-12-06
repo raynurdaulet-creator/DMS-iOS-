@@ -302,7 +302,7 @@ struct VehicleView: View {
                 if !services.isEmpty {
                     Section("История ТО") {
                         ForEach(Array(services)) { entry in
-                            LedgerRow(title: entry.type, detail: FleetDay.display(entry.date), amount: report.money(Decimal(entry.cost)))
+                            ServiceHistoryLink(item: entry, report: report, showCar: false)
                         }
                     }.listRowBackground(DMSColor.surface)
                 }
@@ -561,8 +561,14 @@ struct PaymentHistoryView: View {
     }
 }
 
+@MainActor
+private final class RepairSheet: ObservableObject {
+    @Published var presented = false
+}
+
 struct ServiceView: View {
     @EnvironmentObject private var store: FleetStore
+    @StateObject private var repairSheet = RepairSheet()
 
     var body: some View {
         let report = store.report
@@ -586,12 +592,19 @@ struct ServiceView: View {
                     ContentUnavailableView("Записей о ТО пока нет", systemImage: "wrench.and.screwdriver")
                 } else {
                     ForEach(report.services) { item in
-                        LedgerRow(title: item.type,
-                                  detail: [report.carLabel(item.carId), FleetDay.display(item.date)].compactMap { $0 }.joined(separator: " · "),
-                                  amount: report.money(Decimal(item.cost)))
+                        ServiceHistoryLink(item: item, report: report)
                     }
                 }
             }.listRowBackground(DMSColor.surface)
         }.dmsList().navigationTitle("Обслуживание")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { repairSheet.presented = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Добавить ремонт")
+            }
+        }
+        .sheet(isPresented: $repairSheet.presented) {
+            RepairForm(settings: store.report.state.settings)
+        }
     }
 }

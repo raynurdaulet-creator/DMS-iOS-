@@ -62,6 +62,9 @@ private struct ExportIndex {
             switch section {
             case .cars where !addedCars.isEmpty: additions = try? JSONEncoder().encode(addedCars)
             case .transactions where !addedEntries.isEmpty: additions = try? JSONEncoder().encode(addedEntries)
+            case .services:
+                let ids = Set(rawRows.compactMap { $0["id"] as? String })
+                additions = try? JSONEncoder().encode(report.state.services.filter { !ids.contains($0.id) })
             case .rentals:
                 let ids = Set(rawRows.compactMap { $0["id"] as? String })
                 additions = try? JSONEncoder().encode(report.state.rentals.filter { !ids.contains($0.id) })
@@ -106,7 +109,7 @@ private struct ExportIndex {
     }
 
     static let fields: [(String, String)] = [
-        ("name","Название"), ("phone","Телефон"), ("year","Год"), ("plate","Госномер"),
+        ("name","Название"), ("phone","Телефон"), ("mechanicPhone","Телефон мастера"), ("year","Год"), ("plate","Госномер"),
         ("carId","Автомобиль"), ("renterId","Арендатор"), ("rentalId","Аренда"),
         ("type","Тип"), ("category","Категория"), ("kind","Условие"), ("date","Дата"),
         ("start","Начало"), ("plannedEnd","Возврат по плану"), ("end","Возврат"),

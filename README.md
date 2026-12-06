@@ -36,6 +36,10 @@ DMS — приложение для учёта автопарка на iPhone и
 
 Чтобы убрать машину из гаража и таблицы оплат на этом устройстве, откройте её карточку и нажмите **Убрать → Убрать из гаража**. Её строка исчезнет за все месяцы, в том числе из PDF таблицы. Через **Гараж → Архив → Вернуть в гараж** строка появится снова со всеми платежами. Оплаты и история ТО сохраняются. Начисления по действующей аренде продолжаются.
 
+## Ремонты
+
+Откройте **Ещё → Техобслуживание → +**, выберите машину и дату ремонта. Укажите выполненные работы, стоимость и пробег на момент ремонта. По желанию добавьте телефон мастера. Для гарантийного ремонта можно указать нулевую стоимость. Запись хранится на устройстве и открывается из истории обслуживания и карточки машины. Можно вносить прошлые работы с фактическим пробегом на дату ремонта.
+
 ## Таблица оплат
 
 Во вкладке **Оплаты** выберите месяц. Листайте дни вправо и влево. Слева закреплены автомобиль, госномер и арендатор. Поиск работает и по бывшим арендаторам. Кнопка **Сегодня** возвращает к текущему дню. Нажмите на строку **Получено**, чтобы раскрыть начисления за месяц и текущий долг. В меню справа можно выбрать машину и сохранить PDF за месяц, а кнопка часов слева открывает историю поступлений.
@@ -73,4 +77,6 @@ xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/Ren
 /tmp/dms-renter-checks
 xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/HandoverChecks.swift -o /tmp/dms-handover-checks
 /tmp/dms-handover-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/RepairChecks.swift -o /tmp/dms-repair-checks
+/tmp/dms-repair-checks
 ```

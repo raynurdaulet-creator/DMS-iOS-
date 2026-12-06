@@ -174,6 +174,22 @@ private actor LocalGarage {
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
     }
 
+    func readRepairs(at url: URL) throws -> [LocalRepair] {
+        do { return try JSONDecoder().decode([LocalRepair].self, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
+    func append(_ repair: LocalRepair, at url: URL) throws -> [LocalRepair] {
+        var records = try readRepairs(at: url)
+        if let prior = records.first(where: { $0.service.id == repair.service.id }) {
+            guard prior == repair else { throw RepairError.conflict }
+            return records
+        }
+        records.append(repair)
+        try FleetIO.persist(records, at: url)
+        return records
+    }
+
     func readHandovers(at url: URL) throws -> [RentalHandover] {
         do { return try JSONDecoder().decode([RentalHandover].self, from: Data(contentsOf: url)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
@@ -241,6 +257,8 @@ final class FleetStore: ObservableObject {
         profile.document(kind, in: rentersURL.appendingPathComponent(profile.id.uuidString.lowercased()))
     }
 
+    private var repairs: [LocalRepair] = []
+    private var repairsURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("repairs.json") }
     private var handovers: [RentalHandover] = []
     private var handoversURL: URL { cacheURL.deletingPathExtension().appendingPathExtension("handovers.json") }
     private var baseState: FleetState? { source == .demo ? Envelope.demo().state : saved?.snapshot.state }
@@ -271,6 +289,8 @@ final class FleetStore: ObservableObject {
         restoreStarted = true
         defer { restoring = false }
         let url = cacheURL
+        do { repairs = try await LocalGarage.shared.readRepairs(at: repairsURL) }
+        catch { problem = "Не удалось открыть ремонты, сохранённые на устройстве." }
         do { handovers = try await LocalGarage.shared.readHandovers(at: handoversURL) }
         catch { problem = "Не удалось прочитать выдачи и возвраты машин." }
         do { archive = try await LocalGarage.shared.readArchive(at: archiveURL) }
@@ -286,7 +306,7 @@ final class FleetStore: ObservableObject {
         }
         do { dayEdits = try await PaymentLedger.shared.readEdits(at: editsURL) }
         catch { problem = "Не удалось прочитать сохранённые условия по дням." }
-        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true, archive: archive, handovers: handovers)
+        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true, archive: archive, handovers: handovers, repairs: repairs)
         do {
             let cached = try await Task.detached(priority: .userInitiated) { () throws -> SavedFleet? in
                 guard FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -349,7 +369,7 @@ final class FleetStore: ObservableObject {
     }
 
     private func makeReport(_ state: FleetState, source: FleetSource) async -> FleetReport {
-        let entries = localPayments, edits = dayEdits, cars = deviceCars, archive = self.archive, events = handovers
+        let entries = localPayments, edits = dayEdits, cars = deviceCars, archive = self.archive, events = handovers, repairs = self.repairs
         let renters = source == .demo ? [] : renterProfiles.map(\.renter)
         return await Task.detached(priority: .userInitiated) {
             var state = state
@@ -358,7 +378,7 @@ final class FleetStore: ObservableObject {
                 let ids = Set(imported.map(\.id))
                 state.renters = imported + renters.filter { !ids.contains($0.id) }
             }
-            return FleetReport(state, localPayments: entries, dayEdits: edits, deviceCars: cars, isDemo: source == .demo, archive: archive, handovers: events)
+            return FleetReport(state, localPayments: entries, dayEdits: edits, deviceCars: cars, isDemo: source == .demo, archive: archive, handovers: events, repairs: repairs)
         }.value
     }
 
@@ -396,6 +416,22 @@ final class FleetStore: ObservableObject {
         busy = true
         defer { busy = false }
         archive = try await LocalGarage.shared.setArchived(archived, key: key, at: archiveURL)
+        report = await makeReport(state, source: source)
+    }
+
+    func addRepair(_ draft: NewRepair, currency: String) async throws {
+        guard !restoring, !busy else { throw PaymentError.busy }
+        guard let state = baseState, currency == state.settings.currency else { throw RepairError.conflict }
+        let repair = try draft.record(currency: currency, zone: state.settings.timezone)
+        guard report.garageCars.contains(where: { GarageArchiveKey($0, demo: source == .demo) == repair.car })
+        else { throw RepairError.vehicle }
+        if let existing = report.state.services.first(where: { $0.id == repair.service.id }) {
+            guard existing == repair.service else { throw RepairError.conflict }
+            return
+        }
+        busy = true
+        defer { busy = false }
+        repairs = try await LocalGarage.shared.append(repair, at: repairsURL)
         report = await makeReport(state, source: source)
     }
 
@@ -477,7 +513,7 @@ final class FleetStore: ObservableObject {
 
     func showDemo() {
         guard !busy, !restoring else { return }
-        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true, archive: archive, handovers: handovers)
+        report = FleetReport(Envelope.demo().state, localPayments: localPayments, dayEdits: dayEdits, isDemo: true, archive: archive, handovers: handovers, repairs: repairs)
         source = .demo
         defaults.set(true, forKey: "dms.prefersDemo")
         problem = nil

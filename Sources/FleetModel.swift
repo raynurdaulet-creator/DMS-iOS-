@@ -168,13 +168,68 @@ struct RentalPayment: Identifiable, Codable, Equatable {
     }
 }
 
-struct Service: Codable, Identifiable {
+struct Service: Codable, Identifiable, Equatable {
     let id, carId, date, type: String
     let cost: Int
     var odometer: Int?
     var nextDate: String?
     var nextKm: Int?
     var notes: String?
+    var mechanicPhone: String?
+}
+
+enum RepairError: LocalizedError {
+    case vehicle, work, cost, mileage, phone, date, conflict
+
+    var errorDescription: String? {
+        switch self {
+        case .vehicle: return "Выберите машину из текущего гаража."
+        case .work: return "Опишите выполненные работы."
+        case .cost: return "Укажите стоимость с точностью до двух знаков. Для бесплатного ремонта введите 0."
+        case .mileage: return "Введите пробег при ремонте в целых километрах от 0 до 10 000 000."
+        case .phone: return "Проверьте номер телефона мастера."
+        case .date: return "Выберите сегодняшнюю или прошедшую дату ремонта."
+        case .conflict: return "Данные изменились. Откройте форму ремонта заново."
+        }
+    }
+}
+
+struct LocalRepair: Codable, Equatable {
+    let car: GarageArchiveKey
+    let currency: String
+    let service: Service
+}
+
+func validContactPhone(_ value: String) -> Bool {
+    value.isEmpty || ((7...15).contains(value.filter(\.isNumber).count)
+        && value.allSatisfy { ($0.isASCII && $0.isNumber) || "+()-".contains($0) || $0.isWhitespace })
+}
+
+struct NewRepair {
+    let id = UUID()
+    var car: GarageArchiveKey?
+    var date = Date.now
+    var work = ""
+    var cost = ""
+    var mileage = ""
+    var phone = ""
+
+    func record(currency: String, zone: String?, now: Date = .now) throws -> LocalRepair {
+        guard let car else { throw RepairError.vehicle }
+        let description = work.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !description.isEmpty else { throw RepairError.work }
+        guard let amount = RentalPayment.minorUnits(cost, allowingZero: true) else { throw RepairError.cost }
+        let digits = mileage.filter { !$0.isWhitespace }
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }), let km = Int(digits),
+              (0...10_000_000).contains(km) else { throw RepairError.mileage }
+        let contact = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard validContactPhone(contact) else { throw RepairError.phone }
+        let day = FleetDay.key(date, zone: zone)
+        guard day <= FleetDay.key(now, zone: zone) else { throw RepairError.date }
+        let service = Service(id: id.uuidString.lowercased(), carId: car.carID, date: day, type: description,
+                              cost: amount, odometer: km, mechanicPhone: contact.isEmpty ? nil : contact)
+        return LocalRepair(car: car, currency: currency, service: service)
+    }
 }
 
 struct DayRule: Codable {
@@ -212,7 +267,7 @@ struct FleetState: Codable {
     var cars: [Car]
     var rentals: [Rental]
     var transactions: [Transaction]
-    let services: [Service]
+    var services: [Service]
     var dayRules: [DayRule]?
     var renters: [Renter]?
     var reminders: [Reminder]?
@@ -314,7 +369,7 @@ struct FleetReport {
     let monthReceipts: Decimal
     let serviceDue: [Car]
 
-    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], deviceCars: [Car] = [], isDemo: Bool = false, archive: Set<GarageArchiveKey> = [], handovers: [RentalHandover] = []) {
+    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], deviceCars: [Car] = [], isDemo: Bool = false, archive: Set<GarageArchiveKey> = [], handovers: [RentalHandover] = [], repairs: [LocalRepair] = []) {
         var state = imported
         var seenCarIDs = Set(imported.cars.map(\.id))
         var seenPlates = Set(imported.cars.map(\.plateKey))
@@ -325,6 +380,11 @@ struct FleetReport {
             return true
         }
         state.cars.append(contentsOf: addedCars)
+        let fleetKeys = Set(state.cars.map { GarageArchiveKey($0, demo: isDemo) })
+        var serviceIDs = Set(state.services.map(\.id))
+        for repair in repairs where repair.currency == state.settings.currency && fleetKeys.contains(repair.car) {
+            if serviceIDs.insert(repair.service.id).inserted { state.services.append(repair.service) }
+        }
         let originalCount = state.transactions.count
         for event in handovers { event.apply(to: &state, demo: isDemo) }
         handoverTransactions = Array(state.transactions.dropFirst(originalCount))
