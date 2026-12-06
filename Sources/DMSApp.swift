@@ -146,10 +146,25 @@ struct GarageGrid: View {
     }
 }
 
+struct GarageModelPhoto: View {
+    let model: GarageModel
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        LinearGradient(colors: [Color(white: 0.90), Color(white: 0.78)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: model == .fawT80 ? .leading : .center) {
+                Image(model.rawValue).resizable().scaledToFill()
+            }
+            .clipped()
+            .brightness(scheme == .dark ? -0.095 : 0)
+            .accessibilityHidden(true)
+    }
+}
+
 private struct GarageCard: View {
     let car: Car
     let status: CarStatus
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -157,10 +172,8 @@ private struct GarageCard: View {
             Color(uiColor: .tertiarySystemFill)
                 .aspectRatio(1.14, contentMode: .fit)
                 .overlay {
-                    if let photo = GaragePhoto(modelName: car.name) {
-                        Image(photo.rawValue)
-                            .resizable().scaledToFill()
-                            .brightness(scheme == .dark ? -0.095 : 0)
+                    if let model = GarageModel(modelName: car.name) {
+                        GarageModelPhoto(model: model)
                     } else {
                         Image(systemName: "car.side")
                             .font(.system(size: 38, weight: .light))

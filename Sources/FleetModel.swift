@@ -17,9 +17,18 @@ extension Car {
     }
 }
 
-enum GaragePhoto: String {
+enum GarageModel: String, CaseIterable {
     case damas = "GarageDamas"
     case labo = "GarageLabo"
+    case fawT80 = "GarageFAWT80"
+
+    var title: String {
+        switch self {
+        case .damas: return "Damas"
+        case .labo: return "Labo"
+        case .fawT80: return "FAW T80"
+        }
+    }
 
     init?(modelName: String) {
         for word in modelName.lowercased().split(whereSeparator: { !$0.isLetter }) {
@@ -28,6 +37,10 @@ enum GaragePhoto: String {
             case "labo", "лабо": self = .labo; return
             default: continue
             }
+        }
+        if modelName.range(of: #"(?i)\b(?:faw|фав|фау)[\s\p{Pd}_]*[tт][\s\p{Pd}_]*80\b"#, options: .regularExpression) != nil {
+            self = .fawT80
+            return
         }
         return nil
     }

@@ -3,11 +3,17 @@ import Foundation
 @main
 enum VehicleChecks {
     @MainActor static func main() async throws {
-        precondition(GaragePhoto(modelName: "Chevrolet DAMAS-02") == .damas)
-        precondition(GaragePhoto(modelName: "Дамас 2") == .damas)
-        precondition(GaragePhoto(modelName: "LABO345") == .labo)
-        precondition(GaragePhoto(modelName: "Шевроле Лабо") == .labo)
-        precondition(GaragePhoto(modelName: "Laboratory") == nil)
+        precondition(GarageModel(modelName: "Chevrolet DAMAS-02") == .damas)
+        precondition(GarageModel(modelName: "Дамас 2") == .damas)
+        precondition(GarageModel(modelName: "LABO345") == .labo)
+        precondition(GarageModel(modelName: "Шевроле Лабо") == .labo)
+        precondition(GarageModel(modelName: "Laboratory") == nil)
+        precondition(GarageModel.allCases.map(\.title) == ["Damas", "Labo", "FAW T80"])
+        for model in GarageModel.allCases { precondition(GarageModel(modelName: model.title) == model) }
+        for name in ["FAW T-80", "ФАВ Т80", "fawt80", "FAW T80 003"] {
+            precondition(GarageModel(modelName: name) == .fawT80)
+        }
+        precondition(GarageModel(modelName: "FAW T800") == nil)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let suite = UUID().uuidString
@@ -50,7 +56,7 @@ enum VehicleChecks {
         try data.write(to: file)
         await reopened.importFile(file)
         precondition(reopened.source == .file && reopened.report.state.cars.count == 2 && reopened.saved?.snapshot.originalJSON == data)
-        let extra = NewVehicle(name: "Третья машина", plate: "TEST 004")
+        let extra = NewVehicle(name: GarageModel.fawT80.title, plate: "TEST 004")
         try await reopened.addVehicle(extra)
         do {
             try await reopened.addVehicle(NewVehicle(name: "Другая", plate: "test003"))
@@ -60,6 +66,9 @@ enum VehicleChecks {
         let restored = makeStore()
         await restored.restore()
         precondition(restored.report.state.cars.count == 3 && restored.report.addedCars.count == 2)
+        let faw = restored.report.carsByID[extra.id.uuidString.lowercased()]!
+        precondition(GarageModel(modelName: faw.name) == .fawT80 && faw.plate == "TEST 004")
+        precondition(PaymentMonth(report: restored.report, month: .now, carID: faw.id).rows.first?.car.name == "FAW T80")
         let samePlate = try NewVehicle(name: "Обновлённая", plate: "TEST001").car()
         original.cars = [another, samePlate]
         try JSONEncoder().encode(Envelope(state: original)).write(to: file)

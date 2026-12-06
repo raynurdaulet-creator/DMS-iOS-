@@ -131,64 +131,113 @@ private struct GarageArchiveView: View {
     }
 }
 
-@MainActor
-private final class VehicleDraft: ObservableObject {
-    @Published var value = NewVehicle()
-    @Published var error: String?
-    @Published var saving = false
-}
-
 private struct AddVehicleForm: View {
-    private enum Field: Hashable { case name, plate, odometer }
-    @FocusState private var field: Field?
-    @EnvironmentObject private var store: FleetStore
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var draft = VehicleDraft()
     let onSaved: () -> Void
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Автомобиль") {
+            List {
+                Section("Выберите модель") {
+                    ForEach(GarageModel.allCases, id: \.self) { model in
+                        NavigationLink {
+                            details(for: model)
+                        } label: {
+                            HStack(spacing: 14) {
+                                GarageModelPhoto(model: model)
+                                    .frame(width: 72, height: 52)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                                Text(model.title).font(.headline)
+                            }.padding(.vertical, 2)
+                        }
+                    }
+                    NavigationLink("Другая модель") { details(for: nil) }
+                }.listRowBackground(DMSColor.surface)
+            }
+            .dmsList().navigationTitle("Новая машина").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func details(for model: GarageModel?) -> some View {
+        VehicleDetailsForm(model: model) {
+            onSaved()
+            dismiss()
+        }
+    }
+}
+
+@MainActor
+private final class VehicleDraft: ObservableObject {
+    @Published var value: NewVehicle
+    @Published var error: String?
+    @Published var saving = false
+
+    init(model: GarageModel?) {
+        value = NewVehicle(name: model?.title ?? "")
+    }
+}
+
+private struct VehicleDetailsForm: View {
+    private enum Field: Hashable { case name, plate, odometer }
+    @FocusState private var field: Field?
+    @EnvironmentObject private var store: FleetStore
+    @StateObject private var draft: VehicleDraft
+    let model: GarageModel?
+    let onSaved: () -> Void
+
+    init(model: GarageModel?, onSaved: @escaping () -> Void) {
+        self.model = model
+        self.onSaved = onSaved
+        _draft = StateObject(wrappedValue: VehicleDraft(model: model))
+    }
+
+    var body: some View {
+        Form {
+            Section("Автомобиль") {
+                if model == nil {
                     TextField("Марка и модель", text: $draft.value.name)
                         .textInputAutocapitalization(.words)
                         .focused($field, equals: .name).submitLabel(.next).onSubmit { field = .plate }
-                    TextField("Госномер", text: $draft.value.plate)
-                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        .focused($field, equals: .plate).submitLabel(.next).onSubmit { field = .odometer }
-                }.listRowBackground(DMSColor.surface)
-                Section {
-                    LabeledContent("Пробег, км") {
-                        TextField("0", text: $draft.value.odometer)
-                            .multilineTextAlignment(.trailing).keyboardType(.numberPad)
-                            .accessibilityLabel("Пробег в километрах")
-                            .focused($field, equals: .odometer)
-                    }
-                } footer: {
-                    Text(store.source == .demo
-                         ? "Машина сохранится на этом устройстве в вашем рабочем гараже. После сохранения он откроется автоматически."
-                         : "Машина сохранится в гараже на этом устройстве.")
-                }.listRowBackground(DMSColor.surface)
-                if let error = draft.error { Text(error).foregroundStyle(DMSColor.amber) }
+                }
+                TextField("Госномер", text: $draft.value.plate)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .focused($field, equals: .plate).submitLabel(.next).onSubmit { field = .odometer }
+            }.listRowBackground(DMSColor.surface)
+            Section {
+                LabeledContent("Пробег, км") {
+                    TextField("0", text: $draft.value.odometer)
+                        .multilineTextAlignment(.trailing).keyboardType(.numberPad)
+                        .accessibilityLabel("Пробег в километрах")
+                        .focused($field, equals: .odometer)
+                }
+            } footer: {
+                Text(store.source == .demo
+                     ? "Машина сохранится на этом устройстве в вашем рабочем гараже. После сохранения он откроется автоматически."
+                     : "Машина сохранится в гараже на этом устройстве.")
+            }.listRowBackground(DMSColor.surface)
+            if let error = draft.error { Text(error).foregroundStyle(DMSColor.amber) }
+        }
+        .disabled(draft.saving)
+        .scrollContentBackground(.hidden).background(DMSColor.screen)
+        .navigationTitle(model?.title ?? "Другая модель").navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(draft.saving)
+        .interactiveDismissDisabled(draft.saving)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Готово") { field = nil }
             }
-            .disabled(draft.saving)
-            .scrollContentBackground(.hidden).background(DMSColor.screen)
-            .navigationTitle("Новая машина").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Готово") { field = nil }
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }.disabled(draft.saving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") { save() }
-                        .disabled(draft.saving || store.busy || draft.value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                  || draft.value.plate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Сохранить") { save() }
+                    .disabled(draft.saving || store.busy || draft.value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || draft.value.plate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.interactiveDismissDisabled(draft.saving)
+        }
     }
 
     private func save() {
@@ -200,7 +249,6 @@ private struct AddVehicleForm: View {
             do {
                 try await store.addVehicle(draft.value)
                 onSaved()
-                dismiss()
             } catch { draft.error = error.localizedDescription }
         }
     }
