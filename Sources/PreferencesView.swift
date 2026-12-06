@@ -7,11 +7,32 @@ private final class ImportSheet: ObservableObject {
 }
 
 struct PreferencesView: View {
-    @EnvironmentObject private var store: FleetStore
-    @StateObject private var picker = ImportSheet()
     @Binding var theme: String
 
     var body: some View {
+        List {
+            Section("Автопарк") {
+                NavigationLink { ServiceView() } label: {
+                    Label("Техобслуживание", systemImage: "wrench.and.screwdriver")
+                }
+                NavigationLink { ImportRecordsView() } label: {
+                    Label("Записи автопарка", systemImage: "folder")
+                }
+            }
+            Section("Приложение") {
+                NavigationLink { FleetDataView() } label: {
+                    Label("Импорт и сервер", systemImage: "folder")
+                }
+                NavigationLink { appSettings } label: {
+                    Label("Настройки", systemImage: "gearshape")
+                }
+            }
+        }
+        .dmsList()
+        .navigationTitle("Ещё")
+    }
+
+    private var appSettings: some View {
         Form {
             Section("Оформление") {
                 Picker(selection: $theme) {
@@ -22,14 +43,24 @@ struct PreferencesView: View {
                 .pickerStyle(.navigationLink)
             }.listRowBackground(DMSColor.surface)
             Section {
+                LabeledContent("DMS", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+            }.listRowBackground(DMSColor.surface)
+        }
+        .scrollContentBackground(.hidden).background(DMSColor.screen)
+        .navigationTitle("Настройки")
+    }
+}
+
+private struct FleetDataView: View {
+    @EnvironmentObject private var store: FleetStore
+    @StateObject private var picker = ImportSheet()
+
+    var body: some View {
+        Form {
+            Section {
                 LabeledContent("Источник", value: store.source.title)
                 if store.source == .file || store.source == .server, let saved = store.saved {
                     LabeledContent("Снимок сохранён", value: saved.date.formatted(date: .abbreviated, time: .shortened))
-                }
-                if store.saved != nil, store.source != .demo {
-                    NavigationLink { ImportRecordsView() } label: {
-                        Label("Все записи автопарка", systemImage: "list.bullet.rectangle")
-                    }
                 }
                 Button { picker.isPresented = true } label: { Label("Импортировать ZIP или JSON", systemImage: "doc.badge.plus") }
                 if store.source != .demo {
@@ -57,12 +88,9 @@ struct PreferencesView: View {
                 Label(problem, systemImage: "exclamationmark.circle")
                     .font(.subheadline).foregroundStyle(DMSColor.amber).listRowBackground(DMSColor.surface)
             }
-            Section {
-                LabeledContent("DMS", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-            }.listRowBackground(DMSColor.surface)
         }
         .scrollContentBackground(.hidden).background(DMSColor.screen)
-        .navigationTitle("Настройки")
+        .navigationTitle("Импорт и сервер")
         .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: [.zip, .json], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):

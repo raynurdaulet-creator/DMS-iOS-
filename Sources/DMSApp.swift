@@ -67,8 +67,8 @@ struct DMSRoot: View {
                 }
             }
                 .tabItem { Label("Оплаты", systemImage: "wallet.bifold") }.tag(2)
-            NavigationStack { ServiceView() }
-                .tabItem { Label("ТО", systemImage: "wrench.and.screwdriver") }.tag(3)
+            NavigationStack { RentersView() }
+                .tabItem { Label("Арендаторы", systemImage: "person.2") }.tag(3)
             NavigationStack { PreferencesView(theme: $theme) }
                 .tabItem { Label("Ещё", systemImage: "ellipsis") }.tag(4)
         }

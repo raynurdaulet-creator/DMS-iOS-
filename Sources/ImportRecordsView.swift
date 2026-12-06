@@ -29,7 +29,15 @@ private struct ExportIndex {
     let rentals: [String: String]
     let currency: String
 
-    init(_ snapshot: Envelope, addedCars: [Car], addedPayments: [Transaction], dayEdits: [LocalDayEdit]) {
+    @MainActor
+    init(_ store: FleetStore, sections: [ExportSection] = ExportSection.allCases) {
+        let report = store.report
+        let saved = store.source == .demo ? nil : store.saved
+        let snapshot = saved?.snapshot ?? Envelope(state: report.state)
+        // A snapshot needs local edits applied. The report already includes them.
+        let addedCars = saved == nil ? [] : report.addedCars
+        let addedPayments = saved == nil ? [] : report.addedPayments
+        let dayEdits = saved == nil ? [] : report.appliedDayEdits
         let state = snapshot.state
         currency = state.settings.currency
         let carNames = Dictionary(uniqueKeysWithValues: (state.cars + addedCars).map { ($0.id, $0.name) })
@@ -47,7 +55,7 @@ private struct ExportIndex {
         let document = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
         let stateFields = document["state"] as? [String: Any] ?? [:]
         var groups: [ExportSection: [ExportRow]] = [:]
-        for section in ExportSection.allCases {
+        for section in sections {
             let parent = section == .attachments ? document : stateFields
             var rawRows = parent[section.rawValue] as? [[String: Any]] ?? []
             let additions: Data?
@@ -142,63 +150,131 @@ private struct ExportIndex {
     }
 }
 
-struct ImportRecordsView: View {
-    @EnvironmentObject private var store: FleetStore
-    var body: some View {
-        if let saved = store.saved, store.source != .demo {
-            records(saved.snapshot)
-        } else {
-            ContentUnavailableView("Снимок автопарка отсутствует", systemImage: "doc")
-        }
-    }
+@MainActor
+private final class RenterSearch: ObservableObject {
+    @Published var text = ""
+}
 
-    private func records(_ snapshot: Envelope) -> some View {
-        let index = ExportIndex(snapshot, addedCars: store.report.addedCars, addedPayments: store.report.addedPayments, dayEdits: store.report.appliedDayEdits)
-        return List {
-            Section {
-                ForEach(ExportSection.allCases) { section in
-                    let rows = index.rows[section] ?? []
-                    if rows.isEmpty {
-                        LabeledContent(section.title, value: "0")
-                    } else {
-                        NavigationLink {
-                            List(rows) { row in
-                                let summary = index.summary(row, in: section)
-                                NavigationLink {
-                                    List {
-                                        if section == .rentals, let id = row.fields["id"] as? String,
-                                           let rental = store.report.state.rentals.first(where: { $0.id == id }) {
-                                            Section {
-                                                RentalPaymentRows(rental: rental)
-                                            }.listRowBackground(DMSColor.surface)
-                                        }
-                                        ForEach(ExportIndex.fields.map(\.0).filter { row.fields[$0] != nil } +
-                                                row.fields.keys.filter { key in !ExportIndex.fields.contains { $0.0 == key } }.sorted(), id: \.self) { key in
-                                            if let value = row.fields[key] {
-                                                VStack(alignment: .leading, spacing: 4) {
-                                                    Text(ExportIndex.fields.first { $0.0 == key }?.1 ?? key)
-                                                        .font(.caption).foregroundStyle(.secondary)
-                                                    Text(index.display(value, key: key)).textSelection(.enabled)
-                                                }
-                                            }
-                                        }.listRowBackground(DMSColor.surface)
-                                    }.dmsList().navigationTitle(summary.title).navigationBarTitleDisplayMode(.inline)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(summary.title).font(.headline)
-                                        if !summary.detail.isEmpty { Text(summary.detail).font(.subheadline).foregroundStyle(.secondary) }
-                                    }
-                                }.listRowBackground(DMSColor.surface)
-                            }.dmsList().navigationTitle(section.title)
-                        } label: { LabeledContent(section.title, value: rows.count.formatted()) }
+struct RentersView: View {
+    @EnvironmentObject private var store: FleetStore
+    @StateObject private var search = RenterSearch()
+
+    var body: some View {
+        let renters = store.report.state.renters ?? []
+        let query = search.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = query.filter(\.isNumber)
+        let phoneQuery = !digits.isEmpty && query.allSatisfy { $0.isNumber || "+()- ".contains($0) }
+        let visible = renters.filter { person in
+            query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
+                || (phoneQuery && (person.phone ?? "").filter(\.isNumber).contains(digits))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+        List(visible) { person in
+            NavigationLink(value: person.id) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(person.name).font(.headline)
+                    if let phone = person.phone, !phone.isEmpty {
+                        Text(phone).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-            }.listRowBackground(DMSColor.surface)
-            Section("Настройки автопарка") {
-                LabeledContent("Валюта", value: snapshot.state.settings.currency)
-                if let zone = snapshot.state.settings.timezone { LabeledContent("Часовой пояс", value: zone) }
-                if let stamp = snapshot.exportedAt { LabeledContent("Время экспорта", value: stamp) }
-            }.listRowBackground(DMSColor.surface)
-        }.dmsList().navigationTitle("Все записи")
+            }
+        }
+        .dmsList()
+        .overlay {
+            if renters.isEmpty {
+                ContentUnavailableView("Арендаторов пока нет", systemImage: "person.2")
+            } else if visible.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
+        .navigationTitle("Арендаторы")
+        .searchable(text: $search.text, prompt: "Имя или телефон")
+        .navigationDestination(for: String.self) { id in
+            let index = ExportIndex(store, sections: [.renters])
+            if let row = index.rows[.renters]?.first(where: { $0.fields["id"] as? String == id }) {
+                ExportRecordDetail(index: index, section: .renters, row: row)
+            } else {
+                ContentUnavailableView("Арендатор не найден", systemImage: "person")
+            }
+        }
+    }
+}
+
+struct ImportRecordsView: View {
+    @EnvironmentObject private var store: FleetStore
+
+    var body: some View {
+        let index = ExportIndex(store)
+        let settings = store.report.state.settings
+        List {
+            section("Автопарк", [.cars, .services, .reminders], index: index)
+            section("Аренда и финансы", [.rentals, .transactions, .dayRules], index: index)
+            section("Документы", [.attachments], index: index)
+            Section("Параметры автопарка") {
+                LabeledContent("Валюта", value: settings.currency)
+                if let zone = settings.timezone { LabeledContent("Часовой пояс", value: zone) }
+                if store.source != .demo, let stamp = store.saved?.snapshot.exportedAt {
+                    LabeledContent("Время экспорта", value: stamp)
+                }
+            }
+        }
+        .dmsList()
+        .navigationTitle("Записи автопарка")
+    }
+
+    private func section(_ title: String, _ sections: [ExportSection], index: ExportIndex) -> some View {
+        Section(title) {
+            ForEach(sections) { section in
+                let rows = index.rows[section] ?? []
+                if rows.isEmpty {
+                    LabeledContent(section.title, value: "0")
+                } else {
+                    NavigationLink {
+                        List(rows) { row in
+                            let summary = index.summary(row, in: section)
+                            NavigationLink {
+                                ExportRecordDetail(index: index, section: section, row: row)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(summary.title).font(.headline)
+                                    if !summary.detail.isEmpty { Text(summary.detail).font(.subheadline).foregroundStyle(.secondary) }
+                                }
+                            }
+                        }.dmsList().navigationTitle(section.title)
+                    } label: { LabeledContent(section.title, value: rows.count.formatted()) }
+                }
+            }
+        }
+    }
+}
+
+private struct ExportRecordDetail: View {
+    @EnvironmentObject private var store: FleetStore
+    let index: ExportIndex
+    let section: ExportSection
+    let row: ExportRow
+
+    var body: some View {
+        let labels = Dictionary(uniqueKeysWithValues: ExportIndex.fields)
+        let keys = ExportIndex.fields.map(\.0).filter { row.fields[$0] != nil }
+            + row.fields.keys.filter { labels[$0] == nil }.sorted()
+        List {
+            if section == .rentals, let id = row.fields["id"] as? String,
+               let rental = store.report.state.rentals.first(where: { $0.id == id }) {
+                Section { RentalPaymentRows(rental: rental) }
+            }
+            ForEach(keys, id: \.self) { key in
+                if let value = row.fields[key] {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(section == .renters && key == "name" ? "Имя" : (labels[key] ?? key))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(index.display(value, key: key)).textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .dmsList()
+        .navigationTitle(index.summary(row, in: section).title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
