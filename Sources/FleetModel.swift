@@ -17,6 +17,22 @@ extension Car {
     }
 }
 
+enum GaragePhoto: String {
+    case damas = "GarageDamas"
+    case labo = "GarageLabo"
+
+    init?(modelName: String) {
+        for word in modelName.lowercased().split(whereSeparator: { !$0.isLetter }) {
+            switch word {
+            case "damas", "дамас": self = .damas; return
+            case "labo", "лабо": self = .labo; return
+            default: continue
+            }
+        }
+        return nil
+    }
+}
+
 enum GarageError: LocalizedError {
     case missingName, invalidPlate, invalidOdometer, duplicatePlate
 

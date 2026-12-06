@@ -96,7 +96,7 @@ struct StatusLabel: View {
         Label {
             Text(status.rawValue).foregroundStyle(.secondary)
         } icon: {
-            Image(systemName: symbol).foregroundStyle(color)
+            Image(systemName: symbol).foregroundStyle(status.indicatorColor)
         }
         .font(.subheadline)
         .fixedSize(horizontal: true, vertical: false)
@@ -110,8 +110,11 @@ struct StatusLabel: View {
         }
     }
 
-    private var color: Color {
-        switch status {
+}
+
+private extension CarStatus {
+    var indicatorColor: Color {
+        switch self {
         case .rented: return DMSColor.accent
         case .available: return DMSColor.green
         case .unavailable: return DMSColor.amber
@@ -119,30 +122,71 @@ struct StatusLabel: View {
     }
 }
 
-struct CarRow: View {
-    let car: Car
-    let status: CarStatus
+struct GarageGrid: View {
+    let cars: [Car]
+    let report: FleetReport
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var widthClass
 
-    var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) { identity; StatusLabel(status: status) }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { identity.fixedSize(); Spacer(minLength: 8); StatusLabel(status: status) }
-                    VStack(alignment: .leading, spacing: 6) { identity; StatusLabel(status: status) }
-                }
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
+    private var columns: [GridItem] {
+        if typeSize.isAccessibilitySize { return [GridItem(.flexible())] }
+        if widthClass == .regular { return [GridItem(.adaptive(minimum: 165), spacing: 12)] }
+        return Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2)
     }
 
-    private var identity: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(car.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
-            Text(car.plate).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(cars) { car in
+                NavigationLink(value: car.id) {
+                    GarageCard(car: car, status: report.status(of: car))
+                }
+                .buttonStyle(.plain)
+            }
         }
+    }
+}
+
+private struct GarageCard: View {
+    let car: Car
+    let status: CarStatus
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            Color(uiColor: .tertiarySystemFill)
+                .aspectRatio(1.14, contentMode: .fit)
+                .overlay {
+                    if let photo = GaragePhoto(modelName: car.name) {
+                        Image(photo.rawValue)
+                            .resizable().scaledToFill()
+                            .brightness(scheme == .dark ? -0.095 : 0)
+                    } else {
+                        Image(systemName: "car.side")
+                            .font(.system(size: 38, weight: .light))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .clipped()
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(car.name).font(.headline).lineLimit(2)
+                Text(car.plate).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
+                HStack(spacing: 6) {
+                    Circle().fill(status.indicatorColor).frame(width: 8, height: 8)
+                    Text(status.rawValue).font(.subheadline)
+                }.padding(.top, 3)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundStyle(.primary)
+        .background(DMSColor.surface)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Color(uiColor: .separator).opacity(0.26), lineWidth: 0.5) }
+        .contentShape(shape)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([car.name, car.plate, status.rawValue].joined(separator: ", "))
     }
 }

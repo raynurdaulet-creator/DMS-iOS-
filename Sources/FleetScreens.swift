@@ -18,7 +18,7 @@ struct GarageView: View {
             (search.status == nil || report.status(of: car) == search.status) &&
             (term.isEmpty || car.name.localizedCaseInsensitiveContains(term) || car.plate.localizedCaseInsensitiveContains(term))
         }
-        List {
+        ScrollView {
             if report.state.cars.isEmpty {
                 ContentUnavailableView {
                     Label("В гараже пока пусто", systemImage: "car.side")
@@ -27,9 +27,24 @@ struct GarageView: View {
                 } actions: {
                     Button("Добавить машину") { search.adding = true }
                 }
-                .listRowBackground(Color.clear)
             } else {
-                Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Menu {
+                            Picker("Статус", selection: $search.status) {
+                                Text("Все машины").tag(Optional<CarStatus>.none)
+                                ForEach(CarStatus.allCases) { Text($0.rawValue).tag(Optional($0)) }
+                            }
+                        } label: {
+                            Label(search.status?.rawValue ?? "Все машины", systemImage: "slider.horizontal.3")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        }
+                        .accessibilityLabel("Фильтр статуса")
+                        .accessibilityValue(search.status?.rawValue ?? "Все машины")
+                        Spacer()
+                        Text(cars.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                            .accessibilityLabel("Машин в гараже с текущим фильтром: \(cars.count)")
+                    }
                     if cars.isEmpty {
                         ContentUnavailableView {
                             Label("Автомобили не найдены", systemImage: "magnifyingglass")
@@ -42,34 +57,15 @@ struct GarageView: View {
                             }
                         }
                     } else {
-                        ForEach(cars) { car in
-                            NavigationLink(value: car.id) {
-                                CarRow(car: car, status: report.status(of: car))
-                            }
-                        }
+                        GarageGrid(cars: cars, report: report)
                     }
-                } header: {
-                    HStack {
-                        Menu {
-                            Picker("Статус", selection: $search.status) {
-                                Text("Все машины").tag(Optional<CarStatus>.none)
-                                ForEach(CarStatus.allCases) { Text($0.rawValue).tag(Optional($0)) }
-                            }
-                        } label: {
-                            Label(search.status?.rawValue ?? "Все машины", systemImage: "line.3.horizontal.decrease.circle")
-                                .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
-                        }
-                        .accessibilityLabel("Фильтр статуса")
-                        .accessibilityValue(search.status?.rawValue ?? "Все машины")
-                        Spacer()
-                        Text(cars.count.formatted()).monospacedDigit()
-                            .accessibilityLabel("Машин в списке: \(cars.count)")
-                    }.textCase(nil)
                 }
+                .padding(.horizontal, 16).padding(.bottom, 20)
             }
         }
-        .dmsList().navigationTitle("Гараж")
-        .searchable(text: $search.query, prompt: "Модель или госномер")
+        .background(DMSColor.screen)
+        .navigationTitle("Гараж")
+        .searchable(text: $search.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Модель или госномер")
         .sheet(isPresented: $search.adding) {
             AddVehicleForm {
                 search.query = ""

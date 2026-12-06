@@ -22,6 +22,7 @@ struct OverviewView: View {
         }
         .background(DMSColor.screen)
         .navigationTitle("Обзор")
+        .navigationDestination(for: String.self) { VehicleView(carID: $0) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Text(store.source.title).font(.footnote).foregroundStyle(.secondary)
@@ -265,16 +266,7 @@ struct OverviewDashboard: View {
                     .font(.subheadline.weight(.medium)).frame(minHeight: 44)
             }
             if !report.state.cars.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(report.state.cars.prefix(3).enumerated()), id: \.element.id) { index, car in
-                        if index > 0 { Divider() }
-                        NavigationLink { VehicleView(carID: car.id) } label: {
-                            HStack { CarRow(car: car, status: report.status(of: car)); Spacer(minLength: 0); chevron }
-                                .padding(.vertical, 5).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(.horizontal, 16)
-                    .background(DMSColor.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                GarageGrid(cars: Array(report.state.cars.prefix(4)), report: report)
             } else {
                 Text("В гараже пока нет машин.").font(.subheadline).foregroundStyle(.secondary)
             }

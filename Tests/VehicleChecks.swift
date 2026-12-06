@@ -3,6 +3,11 @@ import Foundation
 @main
 enum VehicleChecks {
     @MainActor static func main() async throws {
+        precondition(GaragePhoto(modelName: "Chevrolet DAMAS-02") == .damas)
+        precondition(GaragePhoto(modelName: "Дамас 2") == .damas)
+        precondition(GaragePhoto(modelName: "LABO345") == .labo)
+        precondition(GaragePhoto(modelName: "Шевроле Лабо") == .labo)
+        precondition(GaragePhoto(modelName: "Laboratory") == nil)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let suite = UUID().uuidString
