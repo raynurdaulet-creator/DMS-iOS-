@@ -49,11 +49,12 @@ struct PaymentsView: View {
 
     var body: some View {
         let report = store.report
-        let table = PaymentMonth(report: report, month: month, query: controls.search, carID: controls.carID)
+        let selectedCar = controls.carID.flatMap { id in report.garageCars.first { $0.id == id } }
+        let table = PaymentMonth(report: report, month: month, query: controls.search, carID: selectedCar?.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 monthBar
-                if let car = controls.carID.flatMap({ report.carsByID[$0] }) {
+                if let car = selectedCar {
                     Button {
                         controls.carID = nil
                     } label: {
@@ -95,9 +96,9 @@ struct PaymentsView: View {
                         controls.pdf = MonthPDF(table: table, month: month, report: report)
                         controls.export = true
                     } label: { Label("Сохранить PDF за месяц", systemImage: "doc") }.disabled(table.rows.isEmpty)
-                    Picker("Автомобиль", selection: $controls.carID) {
+                    Picker("Автомобиль", selection: Binding(get: { selectedCar?.id }, set: { controls.carID = $0 })) {
                         Text("Все машины").tag(nil as String?)
-                        ForEach(report.state.cars) { car in Text(car.name + " · " + car.plate).tag(Optional(car.id)) }
+                        ForEach(report.garageCars) { car in Text(car.name + " · " + car.plate).tag(Optional(car.id)) }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Отчёт и фильтр машин")
             }
@@ -114,6 +115,10 @@ struct PaymentsView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: report.today) { _, _ in controls.jump += 1 }
+        .onChange(of: report.garageCars.map(\.id), initial: true) { _, ids in
+            if let selected = controls.carID, !ids.contains(selected) { controls.carID = nil }
+            if let day = controls.selection, !ids.contains(day.carID) { controls.selection = nil }
+        }
     }
 
     private func selectMonth(_ value: Date) {

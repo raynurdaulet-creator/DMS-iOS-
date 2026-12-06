@@ -75,6 +75,7 @@ enum VehicleChecks {
         let afterArchive = makeStore()
         await afterArchive.restore()
         precondition(afterArchive.report.archivedCars.map(\.id) == [deviceKey.carID])
+        precondition(PaymentMonth(report: afterArchive.report, month: .now, carID: deviceKey.carID).rows.isEmpty)
         try await afterArchive.setArchived(false, key: deviceKey)
         precondition(afterArchive.report.garageCars.count == 3 && afterArchive.report.archivedCars.isEmpty)
 
@@ -89,7 +90,13 @@ enum VehicleChecks {
         precondition(after.archivedCars.map(\.id) == [rented.id] && after.garageCars.count == before.garageCars.count - 1)
         precondition(after.totalDebt == before.totalDebt && after.receipts == before.receipts && after.payments.map(\.id) == before.payments.map(\.id))
         precondition(after.activeByCar[rented.id]?.id == before.activeByCar[rented.id]?.id && after.services.map(\.id) == before.services.map(\.id))
-        precondition(PaymentMonth(report: after, month: .now).rows.map(\.id) == PaymentMonth(report: before, month: .now).rows.map(\.id))
+        let receipt = before.payments.first { $0.carId == rented.id }!
+        let paidMonth = FleetDay.date(receipt.date)!
+        let originalRow = PaymentMonth(report: before, month: paidMonth, carID: rented.id).rows[0]
+        let remaining = PaymentMonth(report: after, month: paidMonth).rows
+        precondition(remaining.map(\.id) == before.garageCars.filter { $0.id != rented.id }.map(\.id))
+        precondition(PaymentMonth(report: after, month: paidMonth, query: rented.plate).rows.isEmpty)
+        precondition(PaymentMonth(report: after, month: paidMonth, carID: rented.id).rows.isEmpty)
         afterArchive.showDemo()
         precondition(afterArchive.report.archivedCars.isEmpty)
         do { try await afterArchive.setArchived(false, key: importedKey); preconditionFailure("Wrong fleet") }
@@ -98,6 +105,9 @@ enum VehicleChecks {
         precondition(afterArchive.report.archivedCars.map(\.id) == [rented.id])
         try await afterArchive.setArchived(false, key: importedKey)
         precondition(afterArchive.report.garageCars.map(\.id) == before.garageCars.map(\.id))
+        let returnedRow = PaymentMonth(report: afterArchive.report, month: paidMonth, carID: rented.id).rows[0]
+        precondition(returnedRow.received == originalRow.received && returnedRow.charged == originalRow.charged && returnedRow.debt == originalRow.debt)
+        precondition(returnedRow.days.flatMap(\.payments).contains(receipt))
         print("Vehicles passed: fresh garage, validation, retries, deduplication, report, calendar, demo isolation, restart and reimport.")
     }
 }

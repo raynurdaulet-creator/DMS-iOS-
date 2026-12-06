@@ -484,7 +484,7 @@ struct PaymentMonth {
         let paymentsByCar = Dictionary(grouping: payments, by: \.carId)
         let rules = Dictionary(grouping: (report.state.dayRules ?? []).filter { $0.date >= first && $0.date <= last }, by: \.rentalId)
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        rows = report.state.cars.compactMap { car in
+        rows = report.garageCars.compactMap { car in
             guard carID == nil || carID == car.id else { return nil }
             let rentals = (rentalsByCar[car.id] ?? []).sorted { $0.start < $1.start }
             let labels = [car.name, car.plate] + rentals.compactMap { $0.renterId.flatMap { names[$0] } }
