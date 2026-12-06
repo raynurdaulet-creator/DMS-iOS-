@@ -3,8 +3,8 @@ import Foundation
 // The web app stores every monetary amount in hundredths of the selected currency.
 struct Car: Codable, Identifiable {
     let id, name, plate: String
-    let odometer: Int
-    let unavailable: Bool
+    var odometer: Int
+    var unavailable: Bool
     var nextServiceDate: String?
     var nextServiceKm: Int?
     var year: String?
@@ -99,7 +99,8 @@ struct Renter: Codable, Identifiable {
 }
 
 struct Rental: Codable, Identifiable {
-    let id, carId, start, end: String
+    let id, carId, start: String
+    var end: String
     let rate: Int
     var openingDebt: Int?
     var plannedEnd: String?
@@ -142,7 +143,7 @@ struct RentalPayment: Identifiable, Codable, Equatable {
     // The original web export accepts up to this many hundredths of the fleet currency.
     static let maximumAmount = 100_000_000_000
 
-    static func minorUnits(_ input: String) -> Int? {
+    static func minorUnits(_ input: String, allowingZero: Bool = false) -> Int? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\u{00a0}", with: " ")
             .replacingOccurrences(of: "\u{202f}", with: " ")
@@ -154,7 +155,7 @@ struct RentalPayment: Identifiable, Codable, Equatable {
         let fraction = parts.count == 2 ? String(parts[1]) : ""
         let cents = Int(fraction.padding(toLength: 2, withPad: "0", startingAt: 0)) ?? 0
         let minor = whole * 100 + cents
-        return (1...maximumAmount).contains(minor) ? minor : nil
+        return ((allowingZero ? 0 : 1)...maximumAmount).contains(minor) ? minor : nil
     }
 
     var transaction: Transaction {
@@ -209,7 +210,7 @@ struct Settings: Codable {
 struct FleetState: Codable {
     let settings: Settings
     var cars: [Car]
-    let rentals: [Rental]
+    var rentals: [Rental]
     var transactions: [Transaction]
     let services: [Service]
     var dayRules: [DayRule]?
@@ -304,23 +305,16 @@ struct FleetReport {
     let archivedCars: [Car]
     let addedCars: [Car]
     let addedPayments: [Transaction]
+    let handoverTransactions: [Transaction]
     let services: [Service]
+    let balanceByRental: [String: Decimal]
     let debtByRental: [String: Decimal]
     let totalDebt: Decimal
     let receipts: Decimal
     let monthReceipts: Decimal
     let serviceDue: [Car]
 
-    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], deviceCars: [Car] = [], isDemo: Bool = false, archive: Set<GarageArchiveKey> = []) {
-        let rentals = Dictionary(imported.rentals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var knownIDs = Set(imported.transactions.map(\.id))
-        let additions = localPayments.compactMap { payment -> Transaction? in
-            guard payment.belongs(to: rentals[payment.rentalID], currency: imported.settings.currency, isDemo: isDemo)
-            else { return nil }
-            let entry = payment.transaction
-            return knownIDs.insert(entry.id).inserted ? entry : nil
-        }
-        addedPayments = additions
+    init(_ imported: FleetState, now: Date = .now, localPayments: [RentalPayment] = [], dayEdits: [LocalDayEdit] = [], deviceCars: [Car] = [], isDemo: Bool = false, archive: Set<GarageArchiveKey> = [], handovers: [RentalHandover] = []) {
         var state = imported
         var seenCarIDs = Set(imported.cars.map(\.id))
         var seenPlates = Set(imported.cars.map(\.plateKey))
@@ -331,6 +325,18 @@ struct FleetReport {
             return true
         }
         state.cars.append(contentsOf: addedCars)
+        let originalCount = state.transactions.count
+        for event in handovers { event.apply(to: &state, demo: isDemo) }
+        handoverTransactions = Array(state.transactions.dropFirst(originalCount))
+        let rentals = Dictionary(state.rentals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var knownIDs = Set(state.transactions.map(\.id))
+        let additions = localPayments.compactMap { payment -> Transaction? in
+            guard payment.belongs(to: rentals[payment.rentalID], currency: imported.settings.currency, isDemo: isDemo)
+            else { return nil }
+            let entry = payment.transaction
+            return knownIDs.insert(entry.id).inserted ? entry : nil
+        }
+        addedPayments = additions
         archivedCars = state.cars.filter { archive.contains(GarageArchiveKey($0, demo: isDemo)) }
         let archivedIDs = Set(archivedCars.map(\.id))
         garageCars = state.cars.filter { !archivedIDs.contains($0.id) }
@@ -386,6 +392,7 @@ struct FleetReport {
             }
             balances[id] = balance
         }
+        balanceByRental = balances
         debtByRental = balances.mapValues { max(0, $0) }
         totalDebt = debtByRental.values.reduce(Decimal.zero, +)
 

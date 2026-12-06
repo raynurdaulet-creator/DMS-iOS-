@@ -14,6 +14,7 @@ extension Envelope {
             Car(id: "demo-c", name: "Kia K5", plate: "ДЕМО 03", odometer: 35_610, unavailable: false, nextServiceKm: 36_000),
             Car(id: "demo-d", name: "Hongqi E-QM5", plate: "ДЕМО 04", odometer: 18_200, unavailable: true, nextServiceDate: day(3))
         ]
+        let renters = [Renter(id: "demo-person", name: "Демоарендатор")]
         let rentals = [
             Rental(id: "demo-r1", carId: "demo-a", start: day(-2), end: "", rate: 1_900_000, plannedEnd: day(2)),
             Rental(id: "demo-r2", carId: "demo-b", start: day(-1), end: "", rate: 1_800_000, plannedEnd: day(4))
@@ -27,6 +28,6 @@ extension Envelope {
             Service(id: "demo-s2", carId: "demo-d", date: day(-12), type: "Диагностика", cost: 1_500_000, odometer: 17_900)
         ]
         return Envelope(state: FleetState(settings: Settings(currency: "KZT", timezone: zone), cars: cars,
-                                         rentals: rentals, transactions: payments, services: services))
+                                         rentals: rentals, transactions: payments, services: services, renters: renters))
     }
 }

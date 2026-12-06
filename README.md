@@ -24,6 +24,12 @@ DMS — приложение для учёта автопарка на iPhone и
 
 Во вкладке **Обзор** переключайтесь между **Финансы** и **Автопарк**. «Финансы» показывает поступления за месяц, долг, график последних семи дней и недавние платежи. В «Автопарке» видны доля машин в аренде, свободные машины, автомобили на ближайшее ТО и переход в гараж. При первом запуске открывается «Финансы», затем приложение запоминает выбор.
 
+## Выдача и возврат
+
+Откройте **Обзор → Автопарк**. Чтобы выдать машину, нажмите **Сдать**, выберите свободную машину и арендатора, укажите пробег и проверьте суточную ставку. DMS подставляет последнюю ставку этой машины, если она есть. Для первой выдачи введите ставку.
+
+Чтобы закрыть аренду, нажмите **Принять**, выберите занятую машину, проверьте остаток долга и укажите пробег. Машина сразу станет свободной. День возврата входит в расчёт аренды. Если указан другой остаток, разница записывается как корректировка по закрываемой аренде. Фактическое поступление денег записывается в «Оплатах». Эти операции сохраняются на устройстве.
+
 ## Добавление машины
 
 Откройте **Гараж → +** и выберите модель: **Damas**, **Labo** или **FAW T80**. Для ручного ввода выберите **Другая модель**. Затем укажите госномер и, при желании, пробег. Нажмите **Сохранить**. Автомобиль появится в гараже и таблице оплат со свободными днями. Добавленные машины сохраняются на устройстве при перезапуске и повторном импорте. В деморежиме кнопка добавляет автомобиль в ваш рабочий гараж.
@@ -53,16 +59,18 @@ DMS — приложение для учёта автопарка на iPhone и
 Чтобы проверить импорт и расчёты на Mac, выполните эти команды из корня репозитория.
 
 ```sh
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Tests/ModelChecks.swift -o /tmp/dms-model-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Tests/ModelChecks.swift -o /tmp/dms-model-checks
 /tmp/dms-model-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/ImportChecks.swift -o /tmp/dms-import-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/ImportChecks.swift -o /tmp/dms-import-checks
 /tmp/dms-import-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/PaymentChecks.swift -o /tmp/dms-payment-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/PaymentChecks.swift -o /tmp/dms-payment-checks
 /tmp/dms-payment-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/CalendarChecks.swift -o /tmp/dms-calendar-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/CalendarChecks.swift -o /tmp/dms-calendar-checks
 /tmp/dms-calendar-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/VehicleChecks.swift -o /tmp/dms-vehicle-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/VehicleChecks.swift -o /tmp/dms-vehicle-checks
 /tmp/dms-vehicle-checks
-xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/RenterChecks.swift -o /tmp/dms-renter-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/RenterChecks.swift -o /tmp/dms-renter-checks
 /tmp/dms-renter-checks
+xcrun --sdk macosx swiftc -parse-as-library Sources/FleetModel.swift Sources/RentalHandover.swift Sources/DemoData.swift Sources/FleetArchive.swift Sources/FleetStore.swift Sources/RenterProfiles.swift Tests/HandoverChecks.swift -o /tmp/dms-handover-checks
+/tmp/dms-handover-checks
 ```

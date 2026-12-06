@@ -370,7 +370,7 @@ struct PaymentsView: View {
     }
 }
 
-private func shortAmount(_ minor: Decimal) -> String {
+func shortAmount(_ minor: Decimal) -> String {
     (minor / 100).formatted(.number.locale(Locale(identifier: "ru_RU")).precision(.fractionLength(0...2)))
 }
 

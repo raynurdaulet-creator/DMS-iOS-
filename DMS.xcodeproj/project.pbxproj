@@ -76,6 +76,8 @@
 				41275FE4FCD4F41F32B85242,
 				E0535C1C5AA45BB47CA0975F,
 				67FC522EBBD16958E3C4FF5F,
+				DD227213AFDA491C92003251,
+				DD227213AFDA491C92003253,
 				9CAE1F54DEAD482B9147A101,
 				9CAE1F54DEAD482B9147A103,
 				1DB666BA00B84B9B88AC9ABC,
@@ -124,6 +126,8 @@
 				5A0A0D28D627A596C9232B58,
 				3FB4219C8C100128B2BC0D3E,
 				7D9B19A58274BEFD3E2AF3C3,
+				DD227213AFDA491C92003252,
+				DD227213AFDA491C92003254,
 				9CAE1F54DEAD482B9147A102,
 				9CAE1F54DEAD482B9147A104,
 				90B777BA00B84B9B88AC9ABC,
@@ -273,6 +277,18 @@
 			path = FleetScreens.swift;
 			sourceTree = "<group>";
 		};
+		DD227213AFDA491C92003251 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = RentalHandover.swift;
+			sourceTree = "<group>";
+		};
+		DD227213AFDA491C92003253 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = HandoverForm.swift;
+			sourceTree = "<group>";
+		};
 		9CAE1F54DEAD482B9147A101 = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -330,6 +346,14 @@
 		7D9B19A58274BEFD3E2AF3C3 = {
 			isa = PBXBuildFile;
 			fileRef = 67FC522EBBD16958E3C4FF5F;
+		};
+		DD227213AFDA491C92003252 = {
+			isa = PBXBuildFile;
+			fileRef = DD227213AFDA491C92003251;
+		};
+		DD227213AFDA491C92003254 = {
+			isa = PBXBuildFile;
+			fileRef = DD227213AFDA491C92003253;
 		};
 		9CAE1F54DEAD482B9147A102 = {
 			isa = PBXBuildFile;

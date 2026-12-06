@@ -36,7 +36,7 @@ private struct ExportIndex {
         let snapshot = saved?.snapshot ?? Envelope(state: report.state)
         // A snapshot needs local edits applied. The report already includes them.
         let addedCars = saved == nil ? [] : report.addedCars
-        let addedPayments = saved == nil ? [] : report.addedPayments
+        let addedEntries = saved == nil ? [] : report.addedPayments + report.handoverTransactions
         let dayEdits = saved == nil ? [] : report.appliedDayEdits
         let state = snapshot.state
         currency = state.settings.currency
@@ -44,7 +44,7 @@ private struct ExportIndex {
         let renterNames = Dictionary(uniqueKeysWithValues: (report.state.renters ?? []).map { ($0.id, $0.name) })
         cars = carNames
         renters = renterNames
-        rentals = Dictionary(uniqueKeysWithValues: state.rentals.map { item in
+        rentals = Dictionary(uniqueKeysWithValues: report.state.rentals.map { item in
             let label = [carNames[item.carId], item.renterId.flatMap { renterNames[$0] }, FleetDay.display(item.start)]
                 .compactMap { $0 }.joined(separator: " · ")
             return (item.id, label)
@@ -61,12 +61,30 @@ private struct ExportIndex {
             let additions: Data?
             switch section {
             case .cars where !addedCars.isEmpty: additions = try? JSONEncoder().encode(addedCars)
-            case .transactions where !addedPayments.isEmpty: additions = try? JSONEncoder().encode(addedPayments)
+            case .transactions where !addedEntries.isEmpty: additions = try? JSONEncoder().encode(addedEntries)
+            case .rentals:
+                let ids = Set(rawRows.compactMap { $0["id"] as? String })
+                additions = try? JSONEncoder().encode(report.state.rentals.filter { !ids.contains($0.id) })
             default: additions = nil
             }
             if let bytes = additions,
                let extra = (try? JSONSerialization.jsonObject(with: bytes)) as? [[String: Any]] {
                 rawRows.append(contentsOf: extra)
+            }
+            if section == .rentals {
+                let current = Dictionary(uniqueKeysWithValues: report.state.rentals.map { ($0.id, $0) })
+                for i in rawRows.indices {
+                    guard let id = rawRows[i]["id"] as? String, let rental = current[id] else { continue }
+                    rawRows[i]["end"] = rental.end
+                    if let km = rental.endKm { rawRows[i]["endKm"] = km }
+                }
+            }
+            if section == .cars {
+                for i in rawRows.indices {
+                    guard let id = rawRows[i]["id"] as? String, let car = report.carsByID[id] else { continue }
+                    rawRows[i]["odometer"] = car.odometer
+                    rawRows[i]["unavailable"] = car.unavailable
+                }
             }
             if section == .dayRules {
                 for edit in dayEdits {

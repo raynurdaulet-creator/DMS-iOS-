@@ -33,6 +33,7 @@ struct OverviewView: View {
 }
 
 struct OverviewDashboard: View {
+    @StateObject private var handover = HandoverPresentation()
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var dialSize: CGFloat = 102
@@ -60,12 +61,31 @@ struct OverviewDashboard: View {
                 if !report.payments.isEmpty { recentPayments }
                 garageSection
             } else {
+                handoverButtons
                 fleetHero
                 serviceSection
                 garageSection
                 paymentsShortcut
             }
         }
+    }
+
+    private var handoverButtons: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            handoverButton(.receive, icon: "arrow.down.left")
+            handoverButton(.issue, icon: "arrow.up.right")
+        }
+        .sheet(item: $handover.mode) { HandoverForm(mode: $0) }
+    }
+
+    private func handoverButton(_ mode: HandoverMode, icon: String) -> some View {
+        Button { handover.mode = mode } label: {
+            Label(mode.rawValue, systemImage: icon)
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .accessibilityLabel(mode.title)
     }
 
     private var financeHero: some View {
