@@ -94,12 +94,13 @@ struct StatusLabel: View {
     let status: CarStatus
     var body: some View {
         Label {
-            Text(status.rawValue).foregroundStyle(.secondary)
+            Text(status.rawValue).foregroundStyle(.primary)
         } icon: {
             Image(systemName: symbol).foregroundStyle(status.indicatorColor)
         }
-        .font(.subheadline)
-        .fixedSize(horizontal: true, vertical: false)
+        .labelStyle(.titleAndIcon)
+        .font(.headline)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var symbol: String {

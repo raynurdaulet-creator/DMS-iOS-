@@ -257,6 +257,7 @@ private struct VehicleDetailsForm: View {
 struct VehicleView: View {
     @EnvironmentObject private var store: FleetStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let carID: String
 
@@ -265,7 +266,7 @@ struct VehicleView: View {
         if let car = report.carsByID[carID] {
             List {
                 Section {
-                    LabeledContent("Статус") { StatusLabel(status: report.status(of: car)) }
+                    statusRow(for: car, status: report.status(of: car))
                     LabeledContent("Госномер", value: car.plate)
                     LabeledContent("Пробег", value: "\(car.odometer.formatted()) км")
                 }.listRowBackground(DMSColor.surface)
@@ -318,6 +319,26 @@ struct VehicleView: View {
         } else {
             ContentUnavailableView("Автомобиль отсутствует в этих данных", systemImage: "car.side")
         }
+    }
+    private func statusRow(for car: Car, status: CarStatus) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Статус").font(.subheadline).foregroundStyle(.secondary)
+                StatusLabel(status: status)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let model = GarageModel(modelName: car.name) {
+                GarageModelPhoto(model: model)
+                    .frame(width: 116, height: 76)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Статус")
+        .accessibilityValue(status.rawValue)
     }
 }
 
